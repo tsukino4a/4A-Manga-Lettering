@@ -66,3 +66,9 @@
 | `thin` | 龙藏体 (`LongCang-Regular.ttf`) | 纤细手写、颤抖/低语拟声词 | [google/fonts (ofl/longcang)](https://github.com/google/fonts/tree/main/ofl/longcang) |
 
 > **使用其他字体**：如果你想换成别的字体，只需把 `.ttf` / `.otf` 字体文件放进 `assets/fonts/` 文件夹，或者在对话中直接告诉 Agent 指定想要的本机/系统字体即可（`layout.json` 的 `font` 字段支持任意本地字体文件路径）。
+
+---
+
+## 开源协议
+
+本项目代码与文档采用 [MIT License](LICENSE) 开源；随仓库分发的内置中文字体保留其原始 SIL OFL 1.1 许可证。
