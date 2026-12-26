@@ -1,0 +1,15 @@
+{
+  "fonts": [
+    {"alias": "marker",  "path": "marker/LXGWMarkerGothic-Regular.ttf", "license": "SIL OFL 1.1", "note": "霞鹜漫黑 - 默认漫画对白与旁白"},
+    {"alias": "impact",  "path": "impact/SmileySans-Oblique.ttf",       "license": "SIL OFL 1.1", "note": "得意黑 - 喊声、倾斜冲击与重音拟声词"},
+    {"alias": "brush",   "path": "fonts/MaShanZheng-Regular.ttf",       "license": "SIL OFL 1.1", "note": "马善政毛笔楷书 - 粗狂毛笔，适合重击、拍打、呐喊"},
+    {"alias": "cursive", "path": "fonts/ZhiMangXing-Regular.ttf",       "license": "SIL OFL 1.1", "note": "志莽行书 - 飘逸连笔，适合喘息、呻吟、拉长音"},
+    {"alias": "cute",    "path": "fonts/ZCOOLKuaiLe-Regular.ttf",       "license": "SIL OFL 1.1", "note": "站酷快乐体 - 圆润软萌，适合水声、心跳、软糯拟声词"},
+    {"alias": "thin",    "path": "fonts/LongCang-Regular.ttf",          "license": "SIL OFL 1.1", "note": "龙藏体 - 纤细手写，适合低语、轻喘、发抖"}
+  ],
+  "vector_symbols": [
+    "heart", "sweat", "anger", "breath", "vibe",
+    "note", "exclaim", "question", "gloom",
+    "shock", "puff", "focus", "spark", "rays", "speed"
+  ]
+}
