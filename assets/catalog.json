@@ -7,9 +7,15 @@
     {"alias": "cute",    "path": "fonts/ZCOOLKuaiLe-Regular.ttf",       "license": "SIL OFL 1.1", "note": "站酷快乐体 - 圆润软萌，适合水声、心跳、软糯拟声词"},
     {"alias": "thin",    "path": "fonts/LongCang-Regular.ttf",          "license": "SIL OFL 1.1", "note": "龙藏体 - 纤细手写，适合低语、轻喘、发抖"}
   ],
+  "balloon_presets": [
+    "oval", "speech", "broken", "polygon", "caption", "tag", "double", "narration", "radio",
+    "thought", "flower", "whisper", "tremble", "melt", "mist", "flash",
+    "shout", "burst", "dark", "jagged_box", "aside", "custom"
+  ],
   "vector_symbols": [
-    "heart", "sweat", "anger", "breath", "vibe",
-    "note", "exclaim", "question", "gloom",
-    "shock", "puff", "focus", "spark", "rays", "speed"
-  ]
+    "heart", "sweat", "splash", "anger", "blush", "puff", "breath", "vibe", "pulse",
+    "note", "exclaim", "question", "gloom", "dizzy", "scribble",
+    "shock", "spark", "star", "arrow", "rays", "speed", "focus"
+  ],
+  "decal_surfaces": ["cloth", "skin", "tattoo", "wet"]
 }

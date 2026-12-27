@@ -279,67 +279,128 @@ def typeset(item, style, w, h, path, ink, paper):
 
 
 def effect(item, path, ink, paper, rng):
+    """Unified parametric SFX renderer: supports horizontal/vertical, inline ♡/♥,
+    bend/taper/lean warp layout, and crisp SDF multi-layer outline + drop shadow + glow."""
     text = item["text"]
     if "\n" in text:
         raise ValueError("每组拟声词单独放一个元素")
     mode = item.get("effect", "hit")
-    if mode not in ("hit", "beat", "rush", "fade"):
+    if mode not in ("hit", "beat", "rush", "fade", "flat"):
         raise ValueError("unknown effect " + mode)
+    vertical = bool(item.get("vertical", False))
+    bend = float(item.get("bend", 0.0))
+    taper_x = float(item.get("taper_x", 0.0))
+    lean = float(item.get("lean", 0.32 if mode == "rush" else 0.0))
     n = len(text)
     if n > 32:
         raise ValueError("拟声词过长，请拆分")
-    f = font(path, 190)
-    placements = []
+
+    base_sz = 190
+    f = font(path, base_sz)
+    bold_px = round(base_sz * float(item.get("bold", 0.009 if mode == "hit" else 0.0)))
+    glyphs = []
     pos = skip = 0
     for j, c in enumerate(text):
         if j < skip:
             continue
+        t = j / max(n - 1, 1)
+        t_c = t - 0.5  # centered [-0.5, 0.5]
         if c == "—" and text[j:j + 2] == "——":
             skip = j + len(text[j:]) - len(text[j:].lstrip("—"))
-            width = round(133 * (skip - j))
-            cell = Image.new("L", (width, 38))
-            ImageDraw.Draw(cell).polygon([(6, 7), (width - 1, 0), (width - 8, 9), (0, 37)], 255)
-            placements.append((pos, 166, cell))
-            pos += width + 12
+            span = round(130 * (skip - j))
+            cell = Image.new("L", (span, 38), 0)
+            ImageDraw.Draw(cell).polygon([(6, 7), (span - 1, 0), (span - 8, 9), (0, 37)], 255)
+            if vertical:
+                cell = cell.transpose(Image.Transpose.ROTATE_270)
+            glyphs.append((pos, 0, cell))
+            pos += (cell.height if vertical else cell.width) + 12
             continue
-        t = j / max(n - 1, 1)
-        scale, angle, dy = {
-            "beat": (1 - 0.2 * (j % 2), (-1) ** j * 10, 30 * (j % 2)),
-            "hit": (1 - 0.31 * t, rng.uniform(-9, 9), -22 * sin(t * pi)),
-            "rush": (0.74 + 0.26 * t, -8, 18 * sin(t * pi)),
-            "fade": (1 - 0.48 * t, 8 * sin(t * pi), 38 * t),
+
+        scale, ang, off_perp = {
+            "beat": (1.0 - 0.18 * (j % 2), (-1) ** j * 10, 26 * (j % 2)),
+            "hit": (1.0 - 0.30 * t, rng.uniform(-9, 9), -20 * sin(t * pi)),
+            "rush": (0.74 + 0.26 * t, -8, 16 * sin(t * pi)),
+            "fade": (1.0 - 0.46 * t, 8 * sin(t * pi), 32 * t),
+            "flat": (1.0, 0.0, 0.0),
         }[mode]
-        cell = Image.new("L", (320, 320))
-        l, a, r, b = f.getbbox(c)
-        ImageDraw.Draw(cell).text(
-            (160 - (l + r) / 2, 160 - (a + b) / 2), c, font=f, fill=255,
-            stroke_width=round(190 * item.get("bold", 0.009 if mode == "hit" else 0)),
-        )
-        if mode == "rush":
-            cell = cell.transform(cell.size, Image.Transform.AFFINE, (1, 0.32, -51, 0, 1, 0), Image.Resampling.BICUBIC)
-        cell = cell.rotate(angle, Image.Resampling.BICUBIC)
+        # Apply parametric perspective taper & dramatic arc bend along glyph sequence
+        scale *= max(0.35, 1.0 + taper_x * 0.75 * t_c)
+        off_perp += bend * 140.0 * (t_c * t_c - 0.08)
+        ang += bend * 38.0 * (-t_c)
+
+        if c in INLINE_HEARTS:
+            h_im = _render_inline_heart(c, base_sz, "#ffffff", "#ffffff", 0, bold_px)
+            cell = h_im.getchannel("A")
+        else:
+            cell = Image.new("L", (320, 320), 0)
+            l, a, r, b = f.getbbox(c)
+            ImageDraw.Draw(cell).text(
+                (160 - (l + r) / 2, 160 - (a + b) / 2), c, font=f, fill=255, stroke_width=bold_px,
+            )
+            if abs(lean) > 0.01:
+                cell = cell.transform(cell.size, Image.Transform.AFFINE, (1, lean, -160 * lean, 0, 1, 0), Image.Resampling.BICUBIC)
+            cell = cell.rotate(ang, Image.Resampling.BICUBIC)
         if not cell.getbbox():
-            pos += 64
+            pos += 56
             continue
         cell = cell.crop(cell.getbbox())
         ratio = scale * 184 / max(max(cell.size), 165)
         cell = cell.resize((max(1, round(cell.width * ratio)), max(1, round(cell.height * ratio))), RESAMPLE)
-        placements.append((pos, round(184 + dy - cell.height / 2), cell))
-        pos += cell.width + round(scale * 12)
-    mask = Image.new("L", (pos + 100, 408))
-    for x, y, g in placements:
-        mask.paste(g, (x + 38, y))
-    out = Image.new("RGBA", mask.size)
-    edge = mask.filter(ImageFilter.MaxFilter(5))
-    for color, dx, dy, radius in [(item.get("shadow", INK), 7, 12, 15), (paper, 0, 0, 14), (ink, 0, 0, 0)]:
-        if not color:
-            continue
-        for r in (range(radius - 2, -1, -4) if radius else [0]):
-            count = max(1, r * 2)
-            for k in range(count):
-                a = k * 2 * pi / count
-                x, y = dx + round(r * cos(a)), dy + round(r * sin(a))
-                out.paste(color, (x, y, x + mask.width, y + mask.height), edge if radius else mask)
+        glyphs.append((pos, round(off_perp), cell))
+        pos += (cell.height if vertical else cell.width) + round(scale * 12)
+
+    pad = 96
+    if vertical:
+        cw = max((g[2].width for g in glyphs), default=180) + pad * 2 + 160
+        ch = pos + pad * 2 + 80
+        mask = Image.new("L", (cw, ch), 0)
+        cx_m = cw // 2
+        for p_along, p_perp, g in glyphs:
+            mask.paste(g, (cx_m + p_perp - g.width // 2, pad + p_along), g)
+    else:
+        cw = pos + pad * 2 + 80
+        ch = max((g[2].height for g in glyphs), default=180) + pad * 2 + 160
+        mask = Image.new("L", (cw, ch), 0)
+        cy_m = ch // 2
+        for p_along, p_perp, g in glyphs:
+            mask.paste(g, (pad + p_along, cy_m + p_perp - g.height // 2), g)
+
+    # Crisp SDF multi-layer composite: glow -> shadow -> outer_ink -> paper halo -> ink fill
+    out = Image.new("RGBA", mask.size, (0, 0, 0, 0))
+    halo_r = float(item.get("halo", 14.0))
+    paper_m = balloons_mod._sdf_dilate_mask(mask, halo_r) if paper and halo_r > 0 else mask
+
+    text_glow = float(item.get("text_glow", 0.0) or 0.0)
+    if text_glow > 0:
+        g_col = item.get("text_glow_color", "#141418")
+        g_rad = max(3.0, base_sz * text_glow)
+        g_m = paper_m.filter(ImageFilter.GaussianBlur(radius=g_rad)).point(lambda v: min(255, round(v * 1.15)))
+        g_img = Image.new("RGBA", mask.size, (*ImageColor.getrgb(g_col), 0))
+        g_img.putalpha(g_m)
+        out.alpha_composite(g_img)
+
+    shadow_col = item.get("shadow", INK)
+    if shadow_col:
+        sh_m = balloons_mod._sdf_dilate_mask(paper_m, 2.0)
+        sh_img = Image.new("RGBA", mask.size, (*ImageColor.getrgb(shadow_col), 0))
+        sh_img.putalpha(sh_m)
+        out.alpha_composite(sh_img, (8, 12))
+
+    outer_ink = item.get("outer_ink")
+    if outer_ink:
+        oi_m = balloons_mod._sdf_dilate_mask(paper_m, max(3.0, float(item.get("outer_ink_width", 5.0))))
+        oi_img = Image.new("RGBA", mask.size, (*ImageColor.getrgb(outer_ink), 0))
+        oi_img.putalpha(oi_m)
+        out.alpha_composite(oi_img)
+
+    if paper and halo_r > 0:
+        p_img = Image.new("RGBA", mask.size, (*ImageColor.getrgb(paper), 0))
+        p_img.putalpha(paper_m)
+        out.alpha_composite(p_img)
+
+    ink_img = Image.new("RGBA", mask.size, (*ImageColor.getrgb(ink), 0))
+    ink_img.putalpha(mask)
+    out.alpha_composite(ink_img)
     return out.crop(out.getbbox())
 
 
@@ -379,70 +440,30 @@ def _render_join_group(members, plan, base, W, H, ss):
 
     mask = Image.new("L", size_ss, 0)
     md = ImageDraw.Draw(mask)
+    stroke_geoms = []
     for g in geoms:
         md.polygon(g[12], fill=255)
-    inv_mask = ImageOps.invert(mask)
+        stroke_geoms.append((g[12], (g[5], g[6]), g[3], g[4]))
 
     lead_cfg = geoms[0][2]
     lead_ink = geoms[0][8]
     lead_paper = geoms[0][9]
     lead_alpha = geoms[0][10]
+    lead_line = geoms[0][11]
     lead_min = min(geoms[0][3], geoms[0][4])
-    invert_fill = bool(lead_cfg.get("invert_fill", False))
-    fill_color = lead_ink if invert_fill else lead_paper
-    stroke_color = lead_paper if invert_fill else lead_ink
+    lead_rng = random.Random(geoms[0][0].get("seed", plan.get("seed", 37)))
 
-    # Optional unified outer halo + outer thin ink ring (e.g. Fig 2 joined dark bubbles!)
-    outer_halo = float(lead_cfg.get("outer_halo", 0.0) or 0.0)
-    outer_ink = lead_cfg.get("outer_ink")
-    if outer_halo > 0 or outer_ink:
-        halo_px = max(2.0, lead_min * (outer_halo if outer_halo > 0 else 0.032))
-        halo_mask = balloons_mod._sdf_dilate_mask(mask, halo_px)
-        if outer_ink:
-            oi_w = max(1.5, lead_min * float(lead_cfg.get("outer_ink_width", 0.012)))
-            oi_mask = balloons_mod._sdf_dilate_mask(halo_mask, oi_w)
-            oi_img = Image.new("RGBA", size_ss, (*ImageColor.getrgb(outer_ink), 0))
-            oi_img.putalpha(oi_mask)
-            tile.alpha_composite(oi_img)
-        h_col = lead_cfg.get("outer_halo_color", "#ffffff")
-        h_img = Image.new("RGBA", size_ss, (*ImageColor.getrgb(h_col), 0))
-        h_img.putalpha(halo_mask)
-        tile.alpha_composite(h_img)
-
-    line_style = lead_cfg.get("line_style", "solid")
-    if line_style == "none":
-        stroke_layer = None
-    elif all(g[1] in ("caption", "tag") for g in geoms):
-        bw_px = max(1, geoms[0][11])
-        dilated = mask.filter(ImageFilter.MaxFilter(size=bw_px * 2 + 1))
-        border_alpha = Image.composite(dilated, Image.new("L", size_ss, 0), inv_mask)
-        stroke_layer = Image.new("RGBA", size_ss, (*ImageColor.getrgb(stroke_color), 0))
-        stroke_layer.putalpha(border_alpha)
-    else:
-        stroke_layer = Image.new("RGBA", size_ss, (0, 0, 0, 0))
-        sd = ImageDraw.Draw(stroke_layer)
-        for mit, style, cfg, mw, mh, mx, my, mtip, ink, paper, alpha, line, pts, path in geoms:
-            if line <= 0:
-                continue
-            sw = max(3, line * 2 + 1)
-            ls = cfg.get("line_style", "solid")
-            sc = paper if cfg.get("invert_fill") else ink
-            if ls in ("solid", "double"):
-                sd.line(pts, sc, sw, joint="curve")
-            else:
-                balloons_mod._ink_stroke(sd, pts, sc, sw, dotted=(ls == "dashed"))
-        s_alpha = stroke_layer.getchannel("A")
-        stroke_layer.putalpha(Image.composite(s_alpha, Image.new("L", size_ss, 0), inv_mask))
-
-    fill_layer = Image.new("RGBA", size_ss, (*ImageColor.getrgb(fill_color), 0))
-    fill_layer.putalpha(mask.point(lambda v: round(v * lead_alpha)))
-    tile.alpha_composite(fill_layer)
-    if stroke_layer is not None:
-        tile.alpha_composite(stroke_layer)
+    # Reuse the exact same unified skin compositor as single balloons (supports double_gap,
+    # outer_halo, outer_ink, glow, rays_ring, line_gaps, soft_edge on joined groups too!)
+    balloons_mod.render_skin_from_mask(
+        tile, mask, stroke_geoms, lead_cfg, lead_min, lead_ink, lead_paper, lead_alpha, lead_line, lead_rng,
+    )
 
     for mit, style, cfg, mw, mh, mx, my, mtip, ink, paper, alpha, line, pts, path in geoms:
         if mtip and cfg.get("tail_style") == "thought":
-            balloons_mod._thought_dots(d, mw, mh, (mx, my), mtip, _rgba(paper, alpha), ink, line)
+            fill_col = ink if cfg.get("invert_fill") else paper
+            stroke_col = paper if cfg.get("invert_fill") else ink
+            balloons_mod._thought_dots(d, mw, mh, (mx, my), mtip, _rgba(fill_col, alpha), stroke_col, max(1, line))
         if path is not None:
             default_tc = paper if cfg.get("invert_fill") else ink
             stamp = typeset(mit, style, mw, mh, path, mit.get("color", default_tc), paper)
@@ -461,9 +482,13 @@ def _render_single(index, item, plan, base, W, H, ss):
     angle = item.get("angle", 0)
     if angle and tip:
         raise ValueError("带尾巴的气泡请使用 text_angle")
-    has_outer = bool(item.get("outer_halo") or item.get("outer_ink") or item.get("glow") or item.get("text_glow") or item.get("pull"))
-    pad_k = 1.25 if (item.get("edge") or style == "burst" or has_outer) else (
-        0.98 if style in ("flash", "mist", "dark", "shout") else (0.76 if style == "double" else 0.66)
+    has_outer = bool(
+        item.get("outer_halo") or item.get("outer_ink") or item.get("glow")
+        or item.get("text_glow") or item.get("pull") or item.get("double_gap")
+        or item.get("rays_ring") or item.get("soft_edge")
+    )
+    pad_k = 1.25 if (item.get("edge") or style in ("burst", "flash", "melt") or has_outer) else (
+        0.98 if style in ("mist", "dark", "shout", "jagged_box") else (0.78 if style in ("double", "narration") else 0.66)
     )
     px, py = int(pad_k * w), int(pad_k * h)
     if angle:

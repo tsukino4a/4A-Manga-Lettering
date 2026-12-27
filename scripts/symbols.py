@@ -546,12 +546,11 @@ def draw_symbol(layer, style, w, h, ink, paper, rng, item=None):
         count = max(4, min(16, int(item.get("count", 8))))
         for i in range(count):
             y0 = cy + h * ((i + 0.2 + rng.random() * 0.35 * sk) / count - 0.5)
-            end_x = cx + w * (0.28 + rng.uniform(-0.12, 0.20) * (0.4 + sk * 0.6))
-            d.polygon([
-                (cx - w * 0.48, y0),
-                (end_x, y0 - h * 0.020),
-                (cx + w * 0.16, y0 + h * 0.012),
-            ], fill=ink)
+            end_x = cx + w * (0.30 + rng.uniform(-0.12, 0.20) * (0.4 + sk * 0.6))
+            pts = [(cx - w * 0.48 + (end_x - (cx - w * 0.48)) * k / 12, y0) for k in range(13)]
+            pts = xform(pts)
+            hw = _taper_profile(len(pts), max(1.0, h * 0.013), taper_start=0.92, taper_end=0.88, peak_pos=0.68)
+            _draw_ribbon(d, pts, hw, ink, None, 0, cap_start=False, cap_end=False)
 
     elif style == "focus":
         fx_rel, fy_rel = item.get("focus_point", [0.5, 0.5])
@@ -598,6 +597,143 @@ def draw_symbol(layer, style, w, h, ink, paper, rng, item=None):
         pts = xform(pts)
         hw = _taper_profile(len(pts), base_hw, taper_start=0.55, taper_end=0.70, peak_pos=0.52)
         _draw_ribbon(d, pts, hw, ink, outline, ow, cap_start=True, cap_end=True)
+
+    elif style == "blush":
+        # Classic manga diagonal blush hatch marks (///): crisp tapered G-pen strokes
+        count = max(2, min(9, int(item.get("count", 5))))
+        slant = float(item.get("slant", 0.35))
+        taper = max(0.2, min(1.0, float(item.get("taper", 0.88))))
+        base_hw = max(1.4, s * float(item.get("stroke", 0.032)))
+        for i in range(count):
+            u = 0.0 if count == 1 else (i / (count - 1) - 0.5)
+            x_c = cx + u * w * 0.78
+            # Middle lines slightly longer for natural cheek contour
+            len_k = 1.0 - 0.26 * (u * 2.0) ** 2
+            hy = h * 0.38 * len_k
+            hx = hy * slant
+            pts = xform([(x_c + hx * (1 - 2 * k / 16), cy - hy + 2 * hy * k / 16) for k in range(17)])
+            hw = _taper_profile(len(pts), base_hw, taper_start=taper, taper_end=taper, power=0.65)
+            _draw_ribbon(d, pts, hw, ink, item.get("outline", None), ow, cap_start=False, cap_end=False)
+
+    elif style == "dizzy":
+        # Smooth Archimedean spiral (@) for dizzy / confused manga expressions
+        turns = max(1.2, min(4.5, float(item.get("turns", 2.5))))
+        taper = max(0.0, min(1.0, float(item.get("taper", 0.72))))
+        base_hw = max(1.6, s * float(item.get("stroke", 0.044)))
+        steps = int(turns * 40)
+        pts = []
+        for k in range(steps + 1):
+            t = k / steps
+            a = t * turns * 2 * pi
+            r = s * (0.04 + 0.40 * t)
+            pts.append((cx + r * cos(a), cy + r * sin(a)))
+        pts = xform(pts)
+        hw = _taper_profile(len(pts), base_hw, taper_start=0.55 * taper, taper_end=0.88 * taper, peak_pos=0.65)
+        _draw_ribbon(d, pts, hw, ink, outline, ow, cap_start=True, cap_end=taper < 0.6)
+
+    elif style == "star":
+        # Parametric N-pointed star (★ / ☆): points, inner_ratio (plump vs sharp), roundness, hollow
+        points = max(4, min(10, int(item.get("points", 5))))
+        inner = max(0.20, min(0.75, float(item.get("inner_ratio", 0.44))))
+        hollow = bool(item.get("hollow", False))
+        rot = -pi / 2
+        verts = []
+        for k in range(points * 2):
+            a = rot + pi * k / points
+            r = s * (0.45 if k % 2 == 0 else 0.45 * inner)
+            verts.append((cx + r * cos(a), cy + r * sin(a)))
+        sub = []
+        closed = verts + [verts[0]]
+        for p0, p1 in zip(closed, closed[1:]):
+            for k in range(6):
+                t = k / 6
+                sub.append((p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t))
+        pts = xform(sub)
+        if hollow:
+            sw = max(2, round(s * float(item.get("stroke", 0.085))))
+            if outline and ow > 0:
+                _draw_closed_shape(d, pts, None, outline, sw * 0.5 + ow)
+            _draw_closed_shape(d, pts, None, ink, sw * 0.5)
+        else:
+            _draw_closed_shape(d, pts, ink, outline, ow)
+
+    elif style == "splash":
+        # Fan of flying sweat/water droplets bursting outward (3-5 crisp plump teardrops)
+        count = max(2, min(6, int(item.get("count", 4))))
+        spread = max(0.4, min(1.5, float(item.get("spread", 1.0))))
+        for i in range(count):
+            u = 0.0 if count == 1 else (i / (count - 1) - 0.5)
+            ang = u * 1.25 * spread
+            dist = s * (0.24 + 0.10 * (1.0 - abs(u)))
+            len_d = s * (0.36 - 0.07 * abs(u))
+            rad_d = s * (0.105 - 0.020 * abs(u))
+            dx, dy = cos(ang), sin(ang)
+            px_v, py_v = -dy, dx
+            x0 = cx - w * 0.24 + dx * dist
+            y0 = cy + dy * dist
+            tip_p = (x0 - dx * len_d * 0.52, y0 - dy * len_d * 0.52)
+            bulb_c = (x0 + dx * len_d * 0.42, y0 + dy * len_d * 0.42)
+            p_l = (bulb_c[0] + px_v * rad_d, bulb_c[1] + py_v * rad_d)
+            p_r = (bulb_c[0] - px_v * rad_d, bulb_c[1] - py_v * rad_d)
+            p_end = (bulb_c[0] + dx * rad_d, bulb_c[1] + dy * rad_d)
+            s1 = _cubic_bezier(tip_p, (x0 + px_v * rad_d * 0.25, y0 + py_v * rad_d * 0.25), (p_l[0] - dx * rad_d * 0.5, p_l[1] - dy * rad_d * 0.5), p_l, 14)
+            s2 = _cubic_bezier(p_l, (p_l[0] + dx * rad_d * 0.58, p_l[1] + dy * rad_d * 0.58), (p_end[0] + px_v * rad_d * 0.58, p_end[1] + py_v * rad_d * 0.58), p_end, 12)
+            s3 = _cubic_bezier(p_end, (p_end[0] - px_v * rad_d * 0.58, p_end[1] - py_v * rad_d * 0.58), (p_r[0] + dx * rad_d * 0.58, p_r[1] + dy * rad_d * 0.58), p_r, 12)
+            s4 = _cubic_bezier(p_r, (p_r[0] - dx * rad_d * 0.5, p_r[1] - dy * rad_d * 0.5), (x0 - px_v * rad_d * 0.25, y0 - py_v * rad_d * 0.25), tip_p, 14)
+            drop_pts = xform(s1[:-1] + s2[:-1] + s3[:-1] + s4)
+            _draw_closed_shape(d, drop_pts, ink, outline, max(1, round(ow * 0.65)))
+
+    elif style == "scribble":
+        # Classic manga tangled frustration scribble: continuous loose eccentric loops like furious pen strokes
+        loops = max(4, min(10, int(item.get("loops", 6))))
+        base_hw = max(1.6, s * float(item.get("stroke", 0.032)))
+        steps = loops * 44
+        pts = []
+        for k in range(steps + 1):
+            t = k / steps
+            theta = t * loops * 2 * pi
+            # Smoothly drifting center + varying ellipse radii creates authentic tangled yarn ball
+            drift_a = t * 2 * pi * 1.15 + 0.5
+            ox = w * 0.16 * cos(drift_a) + w * 0.07 * sin(drift_a * 2.3)
+            oy = h * 0.13 * sin(drift_a * 1.3) + h * 0.06 * cos(drift_a * 2.1)
+            rx_l = w * (0.19 + 0.08 * sin(t * pi * 3.1 + 0.4))
+            ry_l = h * (0.17 + 0.07 * cos(t * pi * 2.7 + 1.1))
+            pts.append((cx + ox + rx_l * cos(theta), cy + oy + ry_l * sin(theta)))
+        pts = xform(pts)
+        hw = _taper_profile(len(pts), base_hw, taper_start=0.72, taper_end=0.72, peak_pos=0.5)
+        _draw_ribbon(d, pts, hw, ink, outline if item.get("outline") else None, max(1, round(ow * 0.6)), cap_start=False, cap_end=False)
+
+    elif style == "arrow":
+        # Clean curved manga pointer arrow with dedicated `arc` (-1..1) arch curvature + tangent-aligned arrowhead!
+        head_size = max(0.15, min(0.50, float(item.get("head", 0.30))))
+        arc = float(item.get("arc", 0.42))
+        base_hw = max(1.8, s * float(item.get("stroke", 0.048)))
+        p0 = (cx - w * 0.40, cy + h * 0.14 * arc)
+        p1 = (cx - w * 0.10, cy - h * 0.32 * arc)
+        p2 = (cx + w * 0.16, cy - h * 0.30 * arc)
+        p3 = (cx + w * 0.38, cy + h * 0.08 * arc)
+        shaft_raw = _cubic_bezier(p0, p1, p2, p3, 28)
+        shaft = xform(shaft_raw)
+        hw = _taper_profile(len(shaft), base_hw, taper_start=0.60, taper_end=0.18, peak_pos=0.75)
+        # Align arrowhead wings to the exact end tangent of the curved shaft
+        tip_p = shaft[-1]
+        tx, ty = shaft[-1][0] - shaft[-4][0], shaft[-1][1] - shaft[-4][1]
+        tl = max(1e-4, hypot(tx, ty))
+        ux, uy = tx / tl, ty / tl
+        nx, ny = -uy, ux
+        hs = s * head_size
+        w1_start = (tip_p[0] - ux * hs * 1.12 + nx * hs * 0.85, tip_p[1] - uy * hs * 1.12 + ny * hs * 0.85)
+        w2_start = (tip_p[0] - ux * hs * 1.12 - nx * hs * 0.85, tip_p[1] - uy * hs * 1.12 - ny * hs * 0.85)
+        wing_t = _cubic_bezier(w1_start, (tip_p[0] - ux * hs * 0.45 + nx * hs * 0.30, tip_p[1] - uy * hs * 0.45 + ny * hs * 0.30), tip_p, tip_p, 14)
+        wing_b = _cubic_bezier(w2_start, (tip_p[0] - ux * hs * 0.45 - nx * hs * 0.30, tip_p[1] - uy * hs * 0.45 - ny * hs * 0.30), tip_p, tip_p, 14)
+        hw_w = _taper_profile(len(wing_t), base_hw * 0.96, taper_start=0.72, taper_end=0.35, peak_pos=0.65)
+        if outline and ow > 0:
+            _draw_ribbon(d, shaft, [r + ow for r in hw], outline, None, 0)
+            _draw_ribbon(d, wing_t, [r + ow for r in hw_w], outline, None, 0)
+            _draw_ribbon(d, wing_b, [r + ow for r in hw_w], outline, None, 0)
+        _draw_ribbon(d, shaft, hw, ink, None, 0)
+        _draw_ribbon(d, wing_t, hw_w, ink, None, 0, cap_start=False)
+        _draw_ribbon(d, wing_b, hw_w, ink, None, 0, cap_start=False)
 
     else:
         raise ValueError("未知装饰 " + style)

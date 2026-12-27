@@ -31,20 +31,24 @@
 1. **基底几何（Lamé 超椭圆 / 正 N 边形）**：
    - `sides: 0`（默认）：超椭圆 $|x|^p + |y|^p = 1$，由 `superness`（$p$）控制：`2` = 纯圆/纯椭圆（`oval`）、`4.5–5.5` = 胶囊/圆角框（`tag`/`radio`）、`30+` = 直角方框；
    - `sides: 3..12`：正 N 边形，配 `poly_rot` 旋转角（如六边形 `30` 为竖尖六边形）与 `corner`（`0` 锋利切角 ~ `0.3` 圆角多边形 ~ `1` 趋近圆）。
-2. **极坐标边缘调制（`wave_mode`）**：`none`（纯光滑）、`organic`（柔和手绘微歪，`amp` 调幅）、`cloud`（外凸云朵弧，`freq`/`amp`/`sharpness`）、`tremble`（抖动颤音，`freq`/`amp`）、`spike`（内凹漫画尖刺，`freq` 刺数、`amp` 刺长、`concave` 0–0.95 内凹弧度、`irregular` 参差度）。
+2. **极坐标边缘调制（`wave_mode`）**：`none`（纯光滑）、`organic`（柔和手绘微歪，`amp` 调幅）、`cloud`（外凸云朵/花瓣弧，`freq`/`amp`/`sharpness`）、`tremble`（抖动颤音，`freq`/`amp`）、`spike`（内凹漫画尖刺，`freq` 刺数、`amp` 刺长、`concave` 0–0.95 内凹弧度、`irregular` 参差度）、`drip`（底部融化垂滴，`freq`/`amp`/`irregular`）。
 3. **2D 封套拉扯与自由拽拉（`scripts/warp.py`，气泡与漫符共用）**：
    - `aspect`（宽扁拉伸）、`bulge`（`-1..+1` 捏腰 ↔ 膨胀）、`taper_x` / `taper_y`（`-1..+1` 左右/上下一头拽宽一头捏细）、`bend`（`-1..+1` 大幅弯弧）、`lean`（`-1..+1` 动感斜切）、`asym`（左右不对称）；
    - `pull`：`[[ux, uy, dx, dy], ...]` 或 `[[ux, uy, dx, dy, radius], ...]`（`ux, uy ∈ [-1, 1]`，中心为 `[0, 0]`），像操控变形/拉橡皮泥一样顺滑拉扯任意局部区域。
-4. **正交视觉皮肤（形状与配色/外框解耦，支持无字纯图形泡 `"text": ""`）**：
-   - `invert_fill: true`（黑底反色填充）、`line_style`（`solid` 均匀细线 / `ink` 手绘墨线 / `dashed` 虚线 / `double` 双层线 / `none` 无内框）；
+4. **正交视觉皮肤（单泡与连体 `join` 完全同源，支持无字纯图形泡 `"text": ""`）**：
+   - `invert_fill: true`（黑底反色填充）、`soft_edge`（柔雾羽化半径，如 `0.15`，任意形状可做雾晕无框泡）；
+   - `line_style`（`solid` 均匀细线 / `ink` 手绘墨线 / `dashed` 虚线 / `none` 无框）、`line_gaps`（如 `3`，在轮廓上自然留出日漫呼吸感断口）；
+   - `double_gap`（如 `0.032`，SDF 等距外扩双层框线，支持椭圆/方框/多边形/连体）；
+   - `rays_ring: true`（在任意轮廓周围生成等弧长放射线，`rays`/`ray_width`/`ray_len`）；
    - `outer_halo`（SDF 等距外白边宽度，如 `0.04`）+ `outer_halo_color`（默认 `#ffffff`）+ `outer_ink`（最外层细描边，如 `"#141418"`，一招复刻日漫黑底白边外细线泡）；
    - `glow` / `glow_color` / `glow_alpha`（气泡柔和外发光/暗晕）；
    - `tail_style`（`curve` 弯尖尾 / `sharp` 锐直尾 / `drop` 滴水软尾 / `thought` 云泡尾 / `radio` 闪电尾）；
    - **文字扩展**：任意气泡或浮字均可加 `text_halo` / `halo`（文字描边，如黑底泡里写白边黑字）与 `text_glow` / `text_glow_color`（浮字外暗晕/发光阴影）。
 
-### 常用预设别名（均可在预设上直接叠加覆盖上述任意数学参数）
-- **常规与几何框**：`oval`（100% 纯几何均匀细线椭圆/圆）、`speech`（柔和手绘椭圆）、`polygon`（默认六边形，改 `sides`/`corner` 变任意多边形）、`caption`（半透明直角旁白框）、`tag`（圆角标签框）、`radio`（圆角+闪电尾）、`double`（双层框）；
-- **情绪与特效框**：`thought`（云朵心声）、`whisper`（虚线低语）、`tremble`（抖动颤音）、`shout`（密刺呐喊）、`burst`（少刺深凹大爆炸尖刺泡）、`dark`（黑化锯齿反白框）、`flash`（中心柔光+等弧长放射线，`rays`/`ray_width`/`ray_len`）、`mist`（纯白柔雾无框）、`aside`（无框白边浮字，`halo` 控白边、`text_glow` 加柔黑阴影）、`custom`（空白数学画布，纯靠参数自定义）。
+### 全部 22 种内置预设配方（均可在预设上叠加覆盖任意数学参数）
+- **常规与几何框**：`oval`（纯几何细线圆/椭圆）、`speech`（手绘椭圆）、`broken`（断线呼吸柔泡）、`polygon`（正六边形，改 `sides`/`corner` 变任意多边形）、`caption`（半透明直角旁白框）、`tag`（圆角标签框）、`double`（双层椭圆强调框）、`narration`（双线内嵌标题/旁白方框）、`radio`（圆角+闪电尾）；
+- **情绪与氛围框**：`thought`（云朵心声）、`flower`（少女漫大花瓣泡）、`whisper`（虚线低语）、`tremble`（抖动颤音）、`melt`（融化垂滴泡）、`mist`（柔雾无框）、`flash`（柔光放射框）；
+- **冲击与反色框**：`shout`（密刺呐喊）、`burst`（少刺深凹大爆炸泡）、`dark`（黑化锯齿反白框）、`jagged_box`（锯齿方框/电子警告）、`aside`（无框白边浮字，`text_glow` 加柔黑阴影）、`custom`（空白数学画布）。
 - **贴边切半（`edge`）与连体（`join`）**：`edge: "left"|"right"|"top"|"bottom"` 切齐画面边缘；同组 `join: "g1"` 无缝打通交界线（支持多边形、纯椭圆、黑底白边外细线等所有常规气泡）。
 - **排字与紧致度**：`vertical: true` 右起竖排，手动 `\n` 控制断行；紧凑贴字气泡设 `size: 1.08–1.18` 并收紧 `box` 宽高比。
 
@@ -64,18 +68,17 @@
 
 ## 拟声词、矢量漫符、素材与多格拼页
 
-- **拟声词 `sfx`**：每项一行，`effect` 可选 `hit`、`rush`、`beat`、`fade`；`ink` 字面、`paper` 描边、`shadow` 投影（`null` 关闭）。中文拟声词宜小巧点缀（单图宽 0.10–0.15，四格页 0.08–0.11），`stretch: true` 拉满 box。
-- **纯矢量漫符与装饰**（共 16 种，由 `scripts/symbols.py` 以光滑贝塞尔曲线 + G 笔变宽丝带包络渲染，全部共用 `scripts/warp.py` 的大幅拉扯参数：`aspect`、`bulge` 膨胀/捏腰、`taper_x`/`taper_y` 透视一头拉宽一头捏细、`bend` 大弧弯、`lean` 斜切、`asym` 不对称，以及 `pull: [[ux, uy, dx, dy, radius], ...]` 自由拽拉手柄；支持 `ink` 主色、`outline` 描边色默认取 `paper` 设 `null` 关闭、`angle` 旋转）：
+- **拟声词 `sfx`**：每项一行，`effect` 可选 `hit`、`rush`、`beat`、`fade`、`flat`；支持 `vertical: true` 竖排、行内矢量 `♡`/`♥`、`bend` 弧形弯甩、`taper_x` 首尾透视缩放、`lean` 斜切，以及 SDF 多层外框（`paper` 内白边、`outer_ink` 外细黑边、`shadow` 偏移投影设 `null` 关闭、`text_glow` 柔光暗晕）。中文拟声词宜小巧点缀（单图宽 0.10–0.15，四格页 0.08–0.11），`stretch: true` 拉满 box。
+- **纯矢量漫符与装饰**（共 22 种，由 `scripts/symbols.py` 以光滑贝塞尔曲线 + G 笔变宽丝带包络渲染，全部共用 `scripts/warp.py` 的大幅拉扯参数：`aspect`、`bulge` 膨胀/捏腰、`taper_x`/`taper_y` 透视一头拉宽一头捏细、`bend` 大弧弯、`lean` 斜切、`asym` 不对称，以及 `pull: [[ux, uy, dx, dy, radius], ...]` 自由拽拉手柄；支持 `ink` 主色、`outline` 描边色默认取 `paper` 设 `null` 关闭、`angle` 旋转）：
   - 情绪漫符与专属局部形态参数：
-    - `heart`（桃心）：`roundness` 瓣圆润胖瘦、`cleft` 顶部凹槽深浅、`point` 底尖拉长度、`highlight` 高光大小（0 关闭）、`hollow: true` 空心描边心、`v_style: true` 日漫手绘厚 V 心；
-    - `sweat`（汗滴）：`point` 顶尖拉长度（0–1）、`belly` 底部圆胖度（0–1）、`bend` 顺脸颊左右弯曲、`highlight` 高光大小；
-    - `anger`（十字青筋）：`gap` 中心留白间距、`curve` 弧度紧致度、`taper` 两头尖锐度；
-    - `puff`（傲娇哼气/喷气）：`count`（2 或 3 股连贯气流）、`spread` 张开扇角、`curl` 末端卷曲度（0 利落直喷 ~ 1 卷尾萌喷）；
-    - `gloom`（额头渐细阴沉线）：`count` 线条数（默认 6）、`taper` 向下针尖收细度、`bend` 额头微弯；
-    - `vibe`（震动波纹）：`count` 线条数（默认 3）、`waves` 周期数、`amp` 振幅、`taper` 收尖度；
-    - `breath`（喘息云团）：默认柔雾白团（`spread`/`paper_alpha`），加 `inked: true`（`lobes: 2..5`）切换为日漫细黑描边软萌云团；
-    - `pulse`（心跳/颤抖尖刺脉冲波纹）、`exclaim`（弹性感叹号！）、`question`（手绘问号？）、`note`（八分音符♪）、`shock`（闪电折线⚡，`jag`/`width`）；
-  - 动感与焦点特效：`spark`（星芒，`sharp` 0.1–0.9、`count` 1–3）、`rays`（强调线，`count`/`spread`）、`speed`（速度线，`count`）、`focus`（全图或局部集中线，`focus_point`/`inner`/`rays`/`ray_width`）。
+    - `heart`（桃心）：`roundness`/`cleft`/`point`/`highlight`、`hollow: true` 空心心、`v_style: true` 日漫手绘厚 V 心；
+    - `sweat`（汗滴）：`point`/`belly`/`bend`/`highlight`；`splash`（飞溅水花群，`count`/`spread`）；
+    - `anger`（十字青筋：`gap`/`curve`/`taper`）；`blush`（害羞腮红斜线 `///`，`count`/`slant`/`taper`）；
+    - `puff`（傲娇哼气/喷气：`count` 2–3、`spread`、`curl` 0–1）；`breath`（默认柔雾，加 `inked: true`/`lobes` 切日漫细黑描边软云团）；
+    - `vibe`（震动波纹：`count`/`waves`/`amp`）；`pulse`（心跳/颤抖尖刺脉冲波纹）；
+    - `gloom`（额头渐细阴沉线：`count`/`taper`/`bend`）；`dizzy`（晕眩蚊香圈 `@`：`turns`/`taper`）；`scribble`（烦躁毛线乱麻：`loops`）；
+    - `exclaim`（弹性感叹号！）、`question`（手绘问号？）、`note`（八分音符♪）、`shock`（闪电折线⚡，`jag`/`width`）；
+  - 动感、星芒与指引特效：`spark`（四角星芒，`sharp`/`count`）、`star`（多角星 ★/☆，`points`/`inner_ratio`/`hollow`）、`arrow`（弯曲漫画指示箭头，`arc`/`head`）、`rays`（强调线，`count`/`spread`）、`speed`（速度线，`count`，支持 `bend` 弯弧）、`focus`（集中线，`focus_point`/`inner`/`rays`/`ray_width`）。
 - **外部透明素材 `asset`**：用 `"file"` 指向外部透明 PNG（相对 JSON 所在目录），或 `"asset"` 指向 `assets/` 下的自定义素材相对路径。支持 `tint` 统一染色与 `stretch`。
 - **多图拼页漫画**：用 Pillow 将 2–4 张同画风图按日漫顺序（右上→左上→右下→左下）裁切排布在浅白画布（如 1680×2360）上，留页边距与分格间距并描 4–5px 黑框，再对整页运行 `letter.py`。
 
