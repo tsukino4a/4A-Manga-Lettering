@@ -1,6 +1,6 @@
 ---
 name: 4A-Manga-Lettering
-description: 给已有图片、插画、漫画分镜添加漫画对白框、气泡、心声、旁白、拟声词、手绘效果字和情绪符号。用于漫画嵌字、横竖排中文排版、comic lettering、manga SFX，保留原图并生成透明叠层。适用于自动后期合成，不负责漫画全篇生成或翻译去字。
+description: 给已有图片、插画、漫画分镜添加漫画对白框、气泡、心声、旁白、拟声词、手绘效果字、情绪符号与表面贴合涂鸦/印花/纹身（decal）。用于漫画嵌字、横竖排中文排版、comic lettering、manga SFX、衣服印花与皮肤涂鸦纹身贴合，保留原图并生成透明叠层。适用于自动后期合成，不负责漫画全篇生成或翻译去字。
 ---
 
 # 漫画嵌字
@@ -14,13 +14,18 @@ description: 给已有图片、插画、漫画分镜添加漫画对白框、气�
 - 从画面取墨色和纸色。常规对白用 `speech`，心声用 `thought`，低语用 `whisper`，发抖用 `tremble`，大喊用 `shout`，冲击独白用 `flash`（柔光+放射线），迷离喘息用 `mist`（纯白柔雾无框），黑化病娇用 `dark`（黑底白字锯齿），手机/电波用 `radio`（闪电折线尾），重点强调/画外音用 `double`（双层框），旁白用 `caption`（半透明直角框），时间地点标签用 `tag`（圆角框）；相邻气泡加相同 `join` 可无缝合并连体。动作拟声词顺着动势放在声源附近，控制主次，少量点缀。读 [布局与配方](references/layout.md) 选择具体参数。
 - 拟声词优先用可控的 `sfx` 或匹配的内置素材，**中文作品优先纯中文拟声词，尺寸宜小巧点缀、贴近声源，避免喧宾夺主**。`font` 直接支持 `marker`/`impact`/`brush`/`cursive`/`cute`/`thin` 别名；常见情绪符号与特效直接使用 15 种内置纯矢量漫符（支持自定义 `ink`/`outline` 双色与 `sketch` 手绘感；若字库缺 `♥` 直接用矢量 `heart`）。若任务需要特殊手绘字，且可使用图像生成工具，可只生成独立透明 PNG 素材。描述精确字样、笔触、颜色、倾斜、留边和透明底。放大逐字检查，错字、底色或水印不能直接用，换成程序排字。保留底图，不把原图传到外部服务来生成装饰。
 - 若提供多张同角色/连续剧情图制作漫画感，可先用 Pillow 拼成带浅白页边距、标准分格间距与细黑框线（3–5px）的多格漫画页（日漫默认从右到左、从上到下），再对整页统一运行 `letter.py`，各格气泡与拟声词均落在所属分格留白内。
+- **表面贴合涂鸦 / 纹身 / 衣服印花（`style: "decal"`）**：需要将文字、内置矢量漫符（`symbol`）或透明 PNG（`file`/`asset`）真实印在角色皮肤或衣服曲面时，优先使用 `style: "decal"`（默认 `mode: "depth"`，基于轻量 Depth Anything V2 Small ONNX 做 3D 测地弧长弯曲、前后景深度遮挡、抽绳/衣带异材质避让、二次元线稿保留与冷暖重打光）。按材质直接选 `"surface": "cloth" | "skin" | "tattoo" | "wet"` 即可，并让 `box` 和 `angle` 顺着躯干或肢体轴向放置。`decal` 会输出完整透明贴合层，天然兼容 `--overlay` / `--split` 与同图漫画气泡混排。
 
 ## 执行与验收
 
-1. 在任务工作区写 UTF-8 的 layout.json。下面的 <skill> 是当前 SKILL.md 的父目录。Python 3.10+ 和 Pillow 10+ 即可，缺依赖时可用独立环境或 `uv run --with "Pillow>=10"`。无需全局安装字体。
+1. 在任务工作区写 UTF-8 的 layout.json。下面的 <skill> 是当前 SKILL.md 的父目录。常规嵌字仅需 Python 3.10+ 和 Pillow 10+；使用 `style: "decal"` 时额外需要 `opencv-python-headless`、`numpy` 与 `onnxruntime`（首次使用 `depth` 模式会自动下载约 94 MB 的轻量 ONNX 模型缓存到 `~/.cache/4a-manga-lettering/`，离线环境可传 `--decal-mode algo` 回退纯 CV 算法）。无需全局安装字体。
 2. 运行：
    ```powershell
    uv run --with "Pillow>=10" python "<skill>/scripts/letter.py" "input.png" "layout.json" "output.png"
+   ```
+   含 `decal` 元素时（若当前 Python 未预装依赖）：
+   ```powershell
+   uv run --with "Pillow>=10" --with opencv-python-headless --with numpy --with onnxruntime python "<skill>/scripts/letter.py" "input.png" "layout.json" "output.png"
    ```
    默认直接输出成品图 `output.png` 与同目录随附的可复用参数文件 `output.layout.json`（不覆盖原图，也不产生杂乱的零散分层文件）。如需透明叠层或单独拆出各元素做 PS/CSP 后期，再按需附加 `--overlay` 或 `--split`（输出目标也可填目录路径，将在目录内生成 `result.png` 与 `layout.json`）。
 3. 检查 clipped 警告，并实际打开成图。核对缩略图的视线顺序，原尺寸的缺字、标点、笔画黏连、气泡留白、尾巴和漫符边缘。脚本不会识别人脸或检测遮挡。必要时直接改 `.layout.json` 重跑。无法读图时说明未做视觉复核。

@@ -12,6 +12,10 @@
 | :---: | :---: |
 | ![双人戳脸演示](docs/demos/demo3_duo.jpg) | ![走廊独白吐槽演示](docs/demos/demo4_monologue.jpg) |
 
+| 表面贴合印花 / 纹身 / 涂鸦 + 漫画气泡混排（`decal`） |
+| :---: |
+| ![表面贴合印花与涂鸦演示](docs/demos/demo5_decal.jpg) |
+
 ## 目录结构
 
 ```text
@@ -22,7 +26,8 @@
 ├── references/
 │   └── layout.md            # layout.json 完整参数手册与配方示例
 ├── scripts/
-│   └── letter.py            # 无头渲染引擎（气泡、连体、贴边切半、竖排、拟声词、矢量漫符）
+│   ├── letter.py            # 无头渲染引擎（气泡、连体、贴边切半、竖排、拟声词、矢量漫符、表面贴图接入）
+│   └── decal.py             # 表面贴合引擎（Depth Anything V2 Small ONNX 深度测地弯曲、遮挡、线稿保留、重打光与纯算法回退）
 └── assets/
     ├── catalog.json         # 内置开源字体与矢量漫符总索引
     ├── marker/              # 霞鹜漫黑（marker）及 OFL 许可
@@ -39,6 +44,7 @@
 - **极简输出 + 可复用参数**：默认直接输出 1 张成品图（支持 PNG/JPG/WebP）+ 1 份随附的 `.layout.json` 参数文件，随时改字、移位或按需加 `--overlay` / `--split` 导出透明叠层与单元素分层。
 - **横/竖排中文排字 & 动态拟声词**：支持竖排标点转向与自动缺字检测，内置 6 款开源中文字体别名与 4 种拟声词动效（`hit` / `beat` / `rush` / `fade`）。
 - **15 种纯矢量漫符与集中线特效**：`heart`、`sweat`、`anger`、`breath`、`vibe`、`note`、`exclaim`、`question`、`gloom`、`shock`、`puff`、`focus`（可定制焦点的全图/局部集中线）、`spark`、`rays`、`speed`，全部支持双色定制（`ink` / `outline` 可关白边）与 `sketch`（0–1）手绘形变强度。
+- **表面贴合涂鸦 / 纹身 / 衣服印花（`style: "decal"`，实验分支新增）**：支持文字、15 种内置矢量符号或透明 PNG 贴图，提供 `cloth` / `skin` / `tattoo` / `wet` 四档材质预设；默认基于轻量 **Depth Anything V2 Small ONNX**（首次自动下载 ~94 MB 至 `~/.cache/4a-manga-lettering/`，纯 CPU 约 0.7s/张，无模型时可用 `--decal-mode algo` 回退纯 CV 算法）实现 3D 测地弧长弯曲、前景手臂/头发遮挡、白抽绳/衣带异材质避让、二次元原图线稿浮回顶层与冷暖分通道重打光，且完整兼容 `--overlay` / `--split` 透明分层导出。
 
 ---
 

@@ -875,6 +875,129 @@ def _render_single(index, item, plan, base, W, H, ss):
     return tile, (round((X - px) / ss), round((Y - py) / ss))
 
 
+def _render_decal_text(item, path, ink, stroke_color):
+    """Render crisp decal text preserving explicit line breaks (no forced mid-word wrapping)."""
+    text = item["text"]
+    vertical = bool(item.get("vertical", False))
+    lines = [ln for ln in text.split("\n")]
+    size = 160
+    f = font(path, size)
+    bold = max(0, round(size * float(item.get("bold", 0.0))))
+    halo = max(0, round(size * float(item.get("halo", 0.0))))
+    pad = bold + halo + 8
+
+    slots = []
+    max_len = max((len(ln) for ln in lines), default=1)
+    est_w = round((len(lines) * 1.35 if vertical else max_len * 1.25) * size) + pad * 4 + 256
+    est_h = round((max_len * 1.25 if vertical else len(lines) * 1.35) * size) + pad * 4 + 256
+    canvas = Image.new("RGBA", (max(256, est_w), max(256, est_h)), (0, 0, 0, 0))
+
+    for j, row in enumerate(lines):
+        offset = (j - (len(lines) - 1) * 0.5) * size * 1.18
+        if vertical:
+            for i, c in enumerate(row):
+                y = (i - (len(row) - 1) * 0.5) * size
+                if c in "，。、":
+                    slots.append((-offset + size * 0.24, y - size * 0.25, c, False))
+                else:
+                    slots.append((-offset, y, c, c in "…—～（）《》「」『』"))
+        else:
+            slots.append((0, offset, row, False))
+
+    for x, y, s, rotate in slots:
+        if not s.strip():
+            continue
+        l, t, r, b = f.getbbox(s)
+        glyph = Image.new("RGBA", (r - l + 2 * pad, b - t + 2 * pad), (0, 0, 0, 0))
+        d = ImageDraw.Draw(glyph)
+        if halo > 0:
+            d.text((pad - l, pad - t), s, font=f, fill=stroke_color, stroke_fill=stroke_color, stroke_width=halo + bold)
+        d.text((pad - l, pad - t), s, font=f, fill=ink, stroke_width=bold)
+        if rotate:
+            glyph = glyph.transpose(Image.Transpose.ROTATE_270)
+        canvas.alpha_composite(
+            glyph,
+            (round(canvas.width / 2 + x - glyph.width / 2), round(canvas.height / 2 + y - glyph.height / 2)),
+        )
+    bbox = canvas.getbbox()
+    if not bbox:
+        raise ValueError("decal 文字渲染为空")
+    return canvas.crop(bbox)
+
+
+def _make_decal_stamp(item, plan, base, rng):
+    """Build a crisp high-res RGBA stamp (with transparent pad) from text, built-in vector symbol, or PNG."""
+    ink = item.get("color", item.get("ink", plan.get("ink", INK)))
+    paper = item.get("paper", plan.get("paper", PAPER))
+    if "file" in item or "asset" in item:
+        with Image.open(_resolve_asset(item, base)) as img:
+            stamp = img.convert("RGBA")
+        if item.get("tint"):
+            alpha = stamp.getchannel("A")
+            stamp = Image.new("RGBA", stamp.size, item["tint"])
+            stamp.putalpha(alpha)
+    elif "symbol" in item:
+        sym = item["symbol"]
+        tile = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+        sym_item = dict(item)
+        # Tattoos/prints normally have no white sticker outline unless explicitly requested
+        sym_item.setdefault("outline", None)
+        decorate(tile, sym, 360, 360, ink, paper, rng, sym_item)
+        bbox = tile.getbbox()
+        if not bbox:
+            raise ValueError(f"decal symbol {sym} 渲染为空")
+        stamp = tile.crop(bbox)
+    else:
+        _validate_text(item)
+        path = face(item, base, "brush")
+        stroke_color = item.get("stroke", paper)
+        stamp = _render_decal_text(item, path, ink, stroke_color)
+
+    pad = max(16, round(max(stamp.width, stamp.height) * 0.06))
+    padded = Image.new("RGBA", (stamp.width + pad * 2, stamp.height + pad * 2), (0, 0, 0, 0))
+    padded.alpha_composite(stamp, (pad, pad))
+    return padded
+
+
+def _render_decal(index, item, plan, base, source_rgb_u8, W, H, decal_mode_override=None):
+    """Project a decal (text / vector symbol / PNG) onto source surface via scripts/decal.py."""
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    try:
+        import numpy as np
+        import decal as decal_mod
+    except ImportError as exc:
+        raise RuntimeError(
+            f"style='decal' 需要 opencv-python、numpy 与 onnxruntime 依赖（缺失: {exc.name}）。"
+            f"请使用 uv run --with Pillow --with opencv-python-headless --with numpy --with onnxruntime 运行。"
+        ) from exc
+
+    x, y, bw, bh = item["box"]
+    if not (0 <= x <= 1 and 0 <= y <= 1 and 0 < bw <= 1 and 0 < bh <= 1):
+        raise ValueError(f"元素 {index} box 无效")
+
+    rng = random.Random(item.get("seed", plan.get("seed", 37) + index))
+    stamp = _make_decal_stamp(item, plan, base, rng)
+    cfg = decal_mod.resolve_params(item)
+    mode = decal_mode_override or item.get("mode", plan.get("decal_mode", "depth"))
+    layer_rgba, _ = decal_mod.render_decal_layer(
+        source_rgb_u8,
+        np.array(stamp, dtype=np.uint8),
+        item["box"],
+        mode=mode,
+        angle=float(item.get("angle", 0.0)),
+        stretch=bool(item.get("stretch", False)),
+        seed=item.get("seed", plan.get("seed", 37) + index),
+        **cfg,
+    )
+    pil_layer = Image.fromarray(layer_rgba, "RGBA")
+    bbox = pil_layer.getbbox()
+    if not bbox:
+        return pil_layer, (0, 0)
+    return pil_layer.crop(bbox), (bbox[0], bbox[1])
+
+
 def _planned_layers(plan):
     """Return ordered list of (index, label, split_filename, members_or_item)."""
     layers, done_joins = [], set()
@@ -893,7 +1016,7 @@ def _planned_layers(plan):
     return layers
 
 
-def render(plan, base, source, out_path, overlay_path=None, split_dir=None, save_layout_path=None):
+def render(plan, base, source, out_path, overlay_path=None, split_dir=None, save_layout_path=None, decal_mode=None):
     ss = plan.get("scale", 2)
     if ss not in (1, 2, 3, 4):
         raise ValueError("scale 范围 1–4")
@@ -904,9 +1027,15 @@ def render(plan, base, source, out_path, overlay_path=None, split_dir=None, save
     report = []
     if split_dir is not None:
         split_dir.mkdir(parents=True, exist_ok=True)
+    source_rgb_u8 = None
+    if any(it.get("style") == "decal" for it in plan["items"]):
+        import numpy as np
+        source_rgb_u8 = np.array(source.convert("RGB"), dtype=np.uint8)
     for index, label, split_name, payload in _planned_layers(plan):
         if isinstance(payload, list):
             tile, offset = _render_join_group(payload, plan, base, W, H, ss)
+        elif payload.get("style") == "decal":
+            tile, offset = _render_decal(index, payload, plan, base, source_rgb_u8, W, H, decal_mode_override=decal_mode)
         else:
             tile, offset = _render_single(index, payload, plan, base, W, H, ss)
         bounds = tile.getbbox()
@@ -959,6 +1088,7 @@ def main():
     p.add_argument("--overlay", nargs="?", const="AUTO", help="optional transparent full-canvas overlay PNG path")
     p.add_argument("--split", nargs="?", const="AUTO", help="optional directory to save per-element transparent PNGs")
     p.add_argument("--no-layout", action="store_true", help="do not save a companion reproducible .layout.json beside output")
+    p.add_argument("--decal-mode", choices=("depth", "algo", "flat"), default=None, help="override surface decal projection mode")
     args = p.parse_args()
 
     plan = json.loads(args.layout.read_text(encoding="utf-8-sig"))
@@ -995,7 +1125,7 @@ def main():
     if save_layout_path is not None and save_layout_path.resolve() == args.layout.resolve():
         save_layout_path = None
 
-    render(plan, args.layout.parent, source, out_path, overlay_path, split_dir, save_layout_path)
+    render(plan, args.layout.parent, source, out_path, overlay_path, split_dir, save_layout_path, decal_mode=args.decal_mode)
 
 
 if __name__ == "__main__":
