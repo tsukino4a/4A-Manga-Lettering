@@ -26,8 +26,10 @@
 ├── references/
 │   └── layout.md            # layout.json 完整参数手册与配方示例
 ├── scripts/
-│   ├── letter.py            # 无头渲染引擎（气泡、连体、贴边切半、竖排、拟声词、表面贴图接入）
-│   ├── symbols.py           # 15 种参数化光滑矢量漫符引擎（G 笔变宽丝带包络 + 局部形态参数）
+│   ├── letter.py            # 无头渲染主调度（排版、行内矢量爱心、连体合成与导出管线）
+│   ├── balloons.py          # 统一数学参数化气泡引擎（超椭圆/正N边形、极坐标边缘调制、SDF外白边/外细线/柔光）
+│   ├── symbols.py           # 16 种参数化光滑矢量漫符引擎（G 笔变宽丝带包络 + 局部形态参数）
+│   ├── warp.py              # 共享 2D 矢量拉扯引擎（封套 bulge/taper/bend/lean + 自由拽拉手柄 pull）
 │   └── decal.py             # 表面贴合引擎（Depth Anything V2 Small ONNX 深度测地弯曲、遮挡、线稿保留、重打光与纯算法回退）
 └── assets/
     ├── catalog.json         # 内置开源字体与矢量漫符总索引
@@ -38,13 +40,13 @@
 
 ## 核心能力
 
-- **13 种纯程序化矢量风格对话框**：`speech`、`thought`、`whisper`、`tremble`、`shout`、`caption`（半透明直角细框）、`aside`（白边浮字，支持 `halo` 加厚白边做刷屏大字）、`flash`（纯白柔光+等弧长放射线）、`dark`（黑化锯齿反白字）、`mist`（纯白柔雾无框）、`radio`（圆角+闪电折线尾）、`double`（双层线强调框）、`tag`（圆角标签框）。
+- **统一数学参数化对话框引擎（17 种内置配方 + 无限自由定制）**：所有对话框统一由「Lamé 超椭圆 / 正 $N$ 边形（`sides`/`corner`）+ 极坐标边缘调制（`organic`/`cloud`/`tremble`/`spike` 深凹大尖刺）+ 2D 封套与手柄拉扯（`bulge`/`taper`/`bend`/`pull`）+ 正交视觉皮肤（黑底反色、SDF 外白边缓冲 `outer_halo`、外细黑线 `outer_ink`、外阴影/柔光 `glow`/`text_glow`）」生成；涵盖 `oval`（纯细线圆/椭圆）、`polygon`（六/五/八边形）、`burst`（少刺深凹大爆炸泡）及原有全部 13 种样式，台词内写 `♡`/`♥` 自动内联矢量爱心。
 - **连体与贴边扩展参数**：
   - `join`：给相邻有交集的多个气泡设置相同组名，自动打通交界内线并保留均匀外描边与统一透明度；
   - `edge`：支持 `"left"` / `"right"` / `"top"` / `"bottom"`，让云朵、爆炸刺等气泡干净切齐画面边缘，实现日漫经典贴边半气泡。
 - **极简输出 + 可复用参数**：默认直接输出 1 张成品图（支持 PNG/JPG/WebP）+ 1 份随附的 `.layout.json` 参数文件，随时改字、移位或按需加 `--overlay` / `--split` 导出透明叠层与单元素分层。
 - **横/竖排中文排字 & 动态拟声词**：支持竖排标点转向与自动缺字检测，内置 6 款开源中文字体别名与 4 种拟声词动效（`hit` / `beat` / `rush` / `fade`）。
-- **15 种参数化光滑矢量漫符与集中线特效**：`heart`、`sweat`、`anger`、`breath`、`vibe`、`note`、`exclaim`、`question`、`gloom`、`shock`、`puff`、`focus`（可定制焦点的全图/局部集中线）、`spark`、`rays`、`speed`，采用 G 笔丝带包络与平滑贝塞尔曲线绘制（零生硬抖动毛刺），支持双色定制（`ink` / `outline` 可关白边）、通用低频形变（`aspect`/`lean`/`bend`/`asym`/`taper`）以及爱心圆润/凹槽/底尖、汗滴肚宽/弯弧、喷气卷尾、星芒尖锐度等专属局部形态参数。
+- **16 种参数化光滑矢量漫符与集中线特效**：`heart`（含空心与手绘厚 V 心）、`sweat`、`anger`、`breath`（含细黑描边软云）、`vibe`、`note`、`exclaim`、`question`、`gloom`、`shock`、`puff`、`pulse`（心跳脉冲波纹）、`focus`、`spark`、`rays`、`speed`，采用 G 笔丝带包络与平滑贝塞尔曲线绘制，与气泡共享 `bulge`/`taper_x`/`taper_y`/`bend`/`lean`/`pull` 大幅拉扯系统，并支持各符号专属局部形态参数。
 - **表面贴合涂鸦 / 纹身 / 衣服印花（`style: "decal"`，实验分支新增）**：支持文字、15 种内置矢量符号或透明 PNG 贴图，提供 `cloth` / `skin` / `tattoo` / `wet` 四档材质预设；默认基于轻量 **Depth Anything V2 Small ONNX**（首次自动下载 ~94 MB 至 `~/.cache/4a-manga-lettering/`，纯 CPU 约 0.7s/张，无模型时可用 `--decal-mode algo` 回退纯 CV 算法）实现 3D 测地弧长弯曲、前景手臂/头发遮挡、白抽绳/衣带异材质避让、二次元原图线稿浮回顶层与冷暖分通道重打光，且完整兼容 `--overlay` / `--split` 透明分层导出。
 
 ---

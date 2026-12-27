@@ -4,11 +4,17 @@ import json
 import random
 import sys
 from functools import lru_cache
-from math import atan2, cos, hypot, pi, sin
+from math import cos, hypot, pi, sin
 from pathlib import Path
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import balloons as balloons_mod
+
+ROOT = SCRIPT_DIR.parent
 ASSETS_DIR = ROOT / "assets"
 FONTS = {
     "marker": ASSETS_DIR / "marker/LXGWMarkerGothic-Regular.ttf",
@@ -22,14 +28,11 @@ INK = "#162b32"
 PAPER = "#fffef6"
 OPEN = "“‘（【「《『〈〔"
 CLOSE = "！？。，、；：…—”’）》】」』〉〕,.!?;:"
-STYLES = {
-    "speech", "thought", "shout", "tremble", "whisper",
-    "caption", "aside", "flash", "dark", "mist", "radio", "double", "tag",
-}
-NO_TAIL_STYLES = {"caption", "aside", "flash", "mist", "tag"}
-JOINABLE_STYLES = STYLES - {"aside", "flash", "mist", "dark", "double"}
-DEFAULT_LINE = {"shout": 0.015, "whisper": 0.006, "caption": 0.0045, "tag": 0.0055, "radio": 0.007, "double": 0.0065}
-DEFAULT_ALPHA = {"caption": 0.86, "flash": 0.96, "mist": 0.92, "tag": 0.92, "dark": 0.96}
+INLINE_HEARTS = {"♡", "♥"}
+
+STYLES = balloons_mod.STYLES
+NO_TAIL_STYLES = balloons_mod.NO_TAIL_STYLES
+JOINABLE_STYLES = balloons_mod.JOINABLE_STYLES
 RESAMPLE = Image.Resampling.LANCZOS
 
 
@@ -39,19 +42,27 @@ def _rgba(color, alpha=1.0):
 
 
 def _default_line(style, item, w, h):
-    ratio = item.get("line", DEFAULT_LINE.get(style, 0.009))
+    cfg = balloons_mod.resolve_balloon_cfg(style, item)
+    ratio = float(cfg.get("line", 0.009))
+    if ratio <= 0:
+        return 0
     return max(1, round(min(w, h) * ratio))
 
 
 def _paper_alpha(style, item):
-    val = item.get("paper_alpha")
-    return DEFAULT_ALPHA.get(style, 1.0) if val is None else float(val)
+    cfg = balloons_mod.resolve_balloon_cfg(style, item)
+    return float(cfg.get("paper_alpha", 1.0))
 
 
-def _validate_text(item):
+def _validate_text(item, allow_empty=False):
     text = item.get("text", "")
-    if not text.strip() or len(text) > 320:
+    if not text.strip():
+        if allow_empty:
+            return False
         raise ValueError("请使用 1–320 字对白")
+    if len(text) > 320:
+        raise ValueError("请使用 1–320 字对白")
+    return True
 
 
 def _parse_box(index, item, W, H, ss):
@@ -65,7 +76,7 @@ def _parse_box(index, item, W, H, ss):
 def _parse_tail(style, item, W, H, ss, origin=(0, 0)):
     if "tail" not in item:
         return None
-    if style in NO_TAIL_STYLES:
+    if style in NO_TAIL_STYLES and "tail_style" not in item:
         raise ValueError(f"{style} 不支持 tail")
     tx, ty = item["tail"]
     if not (0 <= tx <= 1 and 0 <= ty <= 1):
@@ -95,270 +106,10 @@ def face(item, base, default):
         m = probe.getmask(c)
         return m.size, bytes(m)
     missing = glyph("\U0010ffff")
-    bad = sorted({c for c in item["text"] if not c.isspace() and glyph(c) == missing})
+    bad = sorted({c for c in item["text"] if not c.isspace() and c not in INLINE_HEARTS and glyph(c) == missing})
     if bad:
         raise ValueError(f"{path.name} 缺字 {''.join(bad)}，请更换 font")
     return path
-
-
-def stroke(draw, points, ink, width, dotted=False):
-    for k, (a, b) in enumerate(zip(points, points[1:])):
-        if dotted and k % 10 >= 6:
-            continue
-        scale = 1 + 0.22 * sin(k * 0.114) + 0.09 * cos(k * 0.241)
-        draw.line([a, b], fill=ink, width=max(1, round(width * scale)))
-
-
-def _rounded_rect_pts(cx, cy, w, h, r, tip=None):
-    """Polygon points for a rounded rectangle, optionally with a zigzag radio tail."""
-    r = min(r, w * 0.42, h * 0.42)
-    corners = [
-        (cx + w / 2 - r, cy - h / 2 + r, -pi / 2, 0),
-        (cx + w / 2 - r, cy + h / 2 - r, 0, pi / 2),
-        (cx - w / 2 + r, cy + h / 2 - r, pi / 2, pi),
-        (cx - w / 2 + r, cy - h / 2 + r, pi, 3 * pi / 2),
-    ]
-    pts = []
-    for ox, oy, a0, a1 in corners:
-        for k in range(13):
-            a = a0 + (a1 - a0) * k / 12
-            pts.append((ox + r * cos(a), oy + r * sin(a)))
-    if not tip:
-        pts.append(pts[0])
-        return pts
-    # Insert a clean non-self-intersecting zigzag lightning tail at the closest perimeter point to tip
-    best_i = min(range(len(pts)), key=lambda i: hypot(pts[i][0] - tip[0], pts[i][1] - tip[1]))
-    n = len(pts)
-    gap = 2
-    p_start = pts[(best_i - gap) % n]
-    p_end = pts[(best_i + gap) % n]
-    mid_x, mid_y = (p_start[0] + p_end[0]) / 2, (p_start[1] + p_end[1]) / 2
-    vx, vy = tip[0] - mid_x, tip[1] - mid_y
-    vlen = max(1.0, hypot(vx, vy))
-    # Ensure normal (nx, ny) points from p_end side toward p_start side
-    nx, ny = -vy / vlen, vx / vlen
-    if (p_start[0] - mid_x) * nx + (p_start[1] - mid_y) * ny < 0:
-        nx, ny = -nx, -ny
-    zig = min(w, h) * 0.13
-    bw = min(w, h) * 0.042
-    # Center spine of the Z-kink: mid -> k1 (shifted +n) -> k2 (shifted -n) -> tip
-    k1x, k1y = mid_x + vx * 0.48 + nx * zig, mid_y + vy * 0.48 + ny * zig
-    k2x, k2y = mid_x + vx * 0.46 - nx * zig * 0.55, mid_y + vy * 0.46 - ny * zig * 0.55
-    # Outer (+n) edge: p_start -> k1_out -> k2_out -> tip; Inner (-n) edge: tip -> k2_in -> k1_in -> p_end
-    k1_out = (k1x + nx * bw * 0.9, k1y + ny * bw * 0.9)
-    k2_out = (k2x + nx * bw * 1.1 + vx * 0.05, k2y + ny * bw * 1.1 + vy * 0.05)
-    k2_in = (k2x - nx * bw * 0.7, k2y - ny * bw * 0.7)
-    k1_in = (k1x - nx * bw * 1.1 - vx * 0.05, k1y - ny * bw * 1.1 - vy * 0.05)
-    ordered = [pts[(best_i + gap + k) % n] for k in range(n - 2 * gap + 1)]
-    tail_pts = [k1_out, k2_out, tip, k2_in, k1_in]
-    return ordered + tail_pts + [ordered[0]]
-
-
-def _balloon_pts(style, w, h, center, tip, rng):
-    cx, cy = center
-    if style == "caption":
-        return [
-            (cx - w / 2, cy - h / 2), (cx + w / 2, cy - h / 2),
-            (cx + w / 2, cy + h / 2), (cx - w / 2, cy + h / 2),
-            (cx - w / 2, cy - h / 2),
-        ]
-    if style in ("tag", "radio"):
-        return _rounded_rect_pts(cx, cy, w, h, min(w, h) * (0.20 if style == "tag" else 0.16), tip if style == "radio" else None)
-    phase = rng.random() * pi * 2
-    n = 480
-    def point(a, r):
-        return cx + w / 2 * r * cos(a), cy + h / 2 * r * sin(a)
-    if tip:
-        dx, dy = tip[0] - cx, tip[1] - cy
-        angle = atan2(dy / h, dx / w)
-        if hypot(2 * dx / w, 2 * dy / h) < 1.035:
-            raise ValueError("tail 必须落在气泡轮廓外")
-    else:
-        angle = phase
-    tail = tip and style != "thought"
-    gap = 0.123 if tail else 0
-    pts = []
-    if style == "shout":
-        n = rng.randint(19, 25) * 2
-    elif style == "dark":
-        n = 180
-    for k in range(n + 1):
-        a = angle + gap + (2 * pi - 2 * gap) * k / n
-        r = 0.966 + 0.018 * sin(3 * a + phase) + 0.013 * cos(5 * a) + 0.003 * sin(13 * a + phase)
-        if style == "thought":
-            r = 0.995 - 0.108 * abs(sin(7 * a + phase)) ** 3 + 0.02 * cos(4 * a)
-        elif style == "tremble":
-            r += 0.031 * sin(24 * a + phase) + 0.012 * cos(41 * a)
-        elif style == "shout":
-            r = rng.uniform(0.70, 0.78) if k % 2 == 0 else rng.uniform(0.88, 1.08)
-            if 0 < k < n:
-                a += rng.uniform(-0.041, 0.041)
-        elif style == "dark":
-            r = 0.93 + 0.05 * sin(5 * a + phase) + (rng.uniform(0.06, 0.15) if k % 2 == 0 else rng.uniform(-0.04, 0.02))
-        pts.append(point(a, r))
-    if tail:
-        def curve(p, q, bow):
-            x, y = q[0] - p[0], q[1] - p[1]
-            return [(p[0] + t * x - bow * y * t * (1 - t), p[1] + t * y + bow * x * t * (1 - t))
-                    for t in (i / 32 for i in range(1, 33))]
-        pts += curve(pts[-1], tip, 0.31) + curve(tip, pts[0], -0.19)
-    else:
-        pts[-1] = pts[0]
-    return pts
-
-
-def _soft_ellipse(size, box, color, alpha_f, blur_r):
-    """Draw a Gaussian-feathered ellipse by blurring alpha only (no dark RGB halo)."""
-    mask = Image.new("L", size, 0)
-    ImageDraw.Draw(mask).ellipse(box, fill=max(0, min(255, round(255 * alpha_f))))
-    mask = mask.filter(ImageFilter.GaussianBlur(radius=max(1.0, blur_r)))
-    img = Image.new("RGBA", size, (*ImageColor.getrgb(color), 0))
-    img.putalpha(mask)
-    return img
-
-
-def _thought_dots(draw, w, h, center, tip, fill_rgba, ink, width):
-    cx, cy = center
-    dx, dy = tip[0] - cx, tip[1] - cy
-    angle = atan2(dy / h, dx / w)
-    x, y = cx + w / 2 * cos(angle), cy + h / 2 * sin(angle)
-    length = hypot(tip[0] - x, tip[1] - y)
-    for t, scale in ((0.29, 1.0), (0.67, 0.68), (1.0, 0.4)):
-        r = min(0.06 * min(w, h), length * 0.14) * scale
-        u, v = x + (tip[0] - x) * t, y + (tip[1] - y) * t
-        draw.ellipse((u - r, v - r, u + r, v + r), fill=fill_rgba, outline=ink, width=width)
-
-
-def _flash_balloon(layer, w, h, center, ink, paper, alpha, rng, item):
-    """Soft radial white glow + arc-length-uniform rays."""
-    cx, cy = center
-    rx, ry = w / 2, h / 2
-    pad = min(w, h) * 0.12
-    layer.alpha_composite(_soft_ellipse(
-        layer.size, [cx - rx - pad, cy - ry - pad, cx + rx + pad, cy + ry + pad],
-        paper, alpha, max(2.0, min(w, h) * 0.14),
-    ))
-    samples = 720
-    cum = [0.0]
-    pts_e = [(rx * cos(2 * pi * i / samples), ry * sin(2 * pi * i / samples)) for i in range(samples + 1)]
-    for i in range(samples):
-        cum.append(cum[-1] + hypot(pts_e[i + 1][0] - pts_e[i][0], pts_e[i + 1][1] - pts_e[i][1]))
-    total_len = cum[-1]
-    n_rays = int(item.get("rays", max(64, min(92, round(total_len / max(12.0, min(w, h) * 0.048))))))
-    ray_base = max(0.8, min(w, h) * float(item.get("ray_width", 0.0052)))
-    ray_len = float(item.get("ray_len", 0.44))
-    spikes = Image.new("RGBA", layer.size, (0, 0, 0, 0))
-    sd = ImageDraw.Draw(spikes)
-    idx = 0
-    for k in range(n_rays):
-        target = total_len * ((k + rng.uniform(-0.18, 0.18)) % n_rays) / n_rays
-        if cum[idx] > target:
-            idx = 0
-        while idx < samples - 1 and cum[idx + 1] < target:
-            idx += 1
-        a = 2 * pi * idx / samples
-        ex, ey = rx * cos(a), ry * sin(a)
-        dist = hypot(ex, ey)
-        dx, dy = ex / dist, ey / dist
-        px_v, py_v = -dy, dx
-        r_in = rng.uniform(0.96, 1.06)
-        span = min(w, h) * ray_len * (rng.uniform(0.75, 1.05) if k % 3 else rng.uniform(1.0, 1.25))
-        x_in, y_in = cx + ex * r_in, cy + ey * r_in
-        hw = ray_base * rng.uniform(0.7, 1.1)
-        sd.polygon([
-            (x_in - px_v * hw, y_in - py_v * hw),
-            (x_in + px_v * hw, y_in + py_v * hw),
-            (x_in + dx * span, y_in + dy * span),
-        ], fill=ink)
-    layer.alpha_composite(spikes)
-    layer.alpha_composite(_soft_ellipse(
-        layer.size, [cx - rx * 0.95, cy - ry * 0.95, cx + rx * 0.95, cy + ry * 0.95],
-        paper, alpha, max(1.5, min(w, h) * 0.07),
-    ))
-
-
-def _edge_balloon(layer, style, w, h, center, ink, paper, width, rng, alpha, edge):
-    """Draw a manga edge-cut half-balloon anchored flush against left/right/top/bottom canvas border."""
-    cx, cy = center
-    d = ImageDraw.Draw(layer)
-    fill_paper = _rgba(paper, alpha)
-    # Build full balloon shifted slightly toward the anchored edge so the inner wave/spikes protrude cleanly
-    shift = {"left": (-w * 0.35, 0), "right": (w * 0.35, 0), "top": (0, -h * 0.35), "bottom": (0, h * 0.35)}[edge]
-    bw = w * (1.75 if edge in ("left", "right") else 1.0)
-    bh = h * (1.75 if edge in ("top", "bottom") else 1.0)
-    pts = _balloon_pts(style, bw, bh, (cx + shift[0], cy + shift[1]), None, rng)
-    raw = Image.new("RGBA", layer.size, (0, 0, 0, 0))
-    rd = ImageDraw.Draw(raw)
-    rd.polygon(pts, fill=fill_paper)
-    if style in ("shout", "tag", "radio"):
-        rd.line(pts, ink, width, joint="curve")
-    else:
-        stroke(rd, pts, ink, width, style == "whisper")
-    # Crop flush at the anchored edge of the box (leaving inner side jagged/wavy/curved)
-    clip = Image.new("L", layer.size, 0)
-    cd = ImageDraw.Draw(clip)
-    l = 0 if edge != "left" else round(cx - w / 2)
-    r = layer.width if edge != "right" else round(cx + w / 2)
-    t = 0 if edge != "top" else round(cy - h / 2)
-    b = layer.height if edge != "bottom" else round(cy + h / 2)
-    cd.rectangle([l, t, r, b], fill=255)
-    a_ch = raw.getchannel("A")
-    raw.putalpha(Image.composite(a_ch, Image.new("L", layer.size, 0), clip))
-    layer.alpha_composite(raw)
-
-
-def balloon(layer, style, w, h, center, tip, ink, paper, width, rng, alpha, item):
-    if style == "aside":
-        return
-    edge = (item or {}).get("edge")
-    if edge in ("left", "right", "top", "bottom") and style not in ("flash", "mist", "caption", "dark"):
-        _edge_balloon(layer, style, w, h, center, ink, paper, width, rng, alpha, edge)
-        return
-    cx, cy = center
-    if style == "flash":
-        _flash_balloon(layer, w, h, center, ink, paper, alpha, rng, item)
-        return
-    if style == "mist":
-        pad = min(w, h) * 0.10
-        layer.alpha_composite(_soft_ellipse(
-            layer.size, [cx - w / 2 - pad, cy - h / 2 - pad, cx + w / 2 + pad, cy + h / 2 + pad],
-            paper, alpha, max(3.0, min(w, h) * 0.16),
-        ))
-        return
-    d = ImageDraw.Draw(layer)
-    if style == "dark":
-        # Gloomy dark halo + jagged dark body (white text inside)
-        pad = min(w, h) * 0.08
-        layer.alpha_composite(_soft_ellipse(
-            layer.size, [cx - w / 2 - pad, cy - h / 2 - pad, cx + w / 2 + pad, cy + h / 2 + pad],
-            ink, min(0.55, alpha * 0.6), max(3.0, min(w, h) * 0.11),
-        ))
-        pts = _balloon_pts("dark", w, h, center, tip, rng)
-        d = ImageDraw.Draw(layer)
-        d.polygon(pts, fill=_rgba(ink, alpha))
-        return
-    fill_paper = _rgba(paper, alpha)
-    if style == "caption":
-        d.rectangle([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], fill=fill_paper, outline=ink, width=max(1, width))
-        return
-    if style == "double":
-        # Outer thin ring + inner main balloon
-        gap = max(width * 2.4, min(w, h) * 0.032)
-        outer_pts = _balloon_pts("speech", w + gap * 2, h + gap * 2, center, None, random.Random(rng.randint(1, 99999)))
-        inner_pts = _balloon_pts("speech", w, h, center, tip, rng)
-        d.polygon(outer_pts, fill=fill_paper)
-        stroke(d, outer_pts, ink, max(1, round(width * 0.8)), False)
-        d.polygon(inner_pts, fill=fill_paper)
-        stroke(d, inner_pts, ink, width, False)
-        return
-    pts = _balloon_pts(style, w, h, center, tip, rng)
-    d.polygon(pts, fill=fill_paper)
-    if style in ("shout", "tag", "radio"):
-        d.line(pts, ink, width, joint="curve")
-    else:
-        stroke(d, pts, ink, width, style == "whisper")
-    if tip and style == "thought":
-        _thought_dots(d, w, h, center, tip, fill_paper, ink, width)
 
 
 def wrap(text, capacity):
@@ -379,10 +130,82 @@ def wrap(text, capacity):
     return lines
 
 
+def _render_inline_heart(ch, size, ink, halo_color, halo, bold):
+    """Render a crisp inline vector heart (♡ hollow or ♥ solid) matching glyph metrics & halo."""
+    import symbols as symbols_mod
+    dim = max(12, round(size * 1.05))
+    pad = max(4, halo + bold + 4)
+    tile = Image.new("RGBA", (dim + pad * 2, dim + pad * 2), (0, 0, 0, 0))
+    is_hollow = (ch == "♡")
+    h_item = {
+        "hollow": is_hollow,
+        "highlight": 0.0,
+        "roundness": 0.56,
+        "cleft": 0.55,
+        "point": 0.52,
+        "sketch": 0.0,
+        "stroke": 0.11 if is_hollow else 0.0,
+        "outline": halo_color if halo > 0 else None,
+        "line": (halo + bold * 0.5) / max(1.0, dim * 0.82) if halo > 0 else 0.0,
+    }
+    if is_hollow and halo > 0:
+        h_item["fill"] = halo_color
+    symbols_mod.draw_symbol(tile, "heart", round(dim * 0.80), round(dim * 0.80), ink, halo_color, random.Random(7), h_item)
+    bbox = tile.getbbox()
+    return tile.crop(bbox) if bbox else tile
+
+
+def _render_text_run(s, f, size, ink, halo_color, halo, bold):
+    """Render a horizontal string run that may mix normal glyphs with inline vector hearts (♡/♥)."""
+    if not any(c in INLINE_HEARTS for c in s):
+        pad = bold + halo + 4
+        l, t, r, b = f.getbbox(s)
+        glyph = Image.new("RGBA", (max(1, r - l + 2 * pad), max(1, b - t + 2 * pad)), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(glyph)
+        if halo > 0:
+            draw.text((pad - l, pad - t), s, font=f, fill=halo_color, stroke_fill=halo_color, stroke_width=halo + bold)
+        draw.text((pad - l, pad - t), s, font=f, fill=ink, stroke_width=bold)
+        return glyph
+
+    # Split into normal text segments and inline heart tokens, then assemble horizontally
+    parts = []
+    buf = []
+    for c in s:
+        if c in INLINE_HEARTS:
+            if buf:
+                parts.append(("text", "".join(buf)))
+                buf = []
+            parts.append(("heart", c))
+        else:
+            buf.append(c)
+    if buf:
+        parts.append(("text", "".join(buf)))
+
+    imgs = []
+    for kind, val in parts:
+        if kind == "heart":
+            imgs.append(_render_inline_heart(val, size, ink, halo_color, halo, bold))
+        else:
+            imgs.append(_render_text_run(val, f, size, ink, halo_color, halo, bold))
+    gap = max(2, round(size * 0.06))
+    tw = sum(im.width for im in imgs) + gap * max(0, len(imgs) - 1)
+    th = max(im.height for im in imgs)
+    out = Image.new("RGBA", (max(1, tw), max(1, th)), (0, 0, 0, 0))
+    cur_x = 0
+    for im in imgs:
+        out.alpha_composite(im, (cur_x, (th - im.height) // 2))
+        cur_x += im.width + gap
+    return out
+
+
 def typeset(item, style, w, h, path, ink, paper):
     vertical = item.get("vertical", False)
     text = item["text"]
-    factor = {"shout": 0.52, "caption": 0.84, "tag": 0.82, "radio": 0.80, "aside": 0.93, "thought": 0.66, "dark": 0.64}.get(style, 0.69)
+    factor = {
+        "shout": 0.52, "burst": 0.48, "caption": 0.84, "tag": 0.82,
+        "radio": 0.80, "aside": 0.93, "thought": 0.66, "dark": 0.60,
+        "polygon": 0.74, "oval": 0.74,
+    }.get(style, 0.69)
     availw, availh = w * factor, h * factor
     u, v = (availh, availw) if vertical else (availw, availh)
     best = 0
@@ -394,8 +217,17 @@ def typeset(item, style, w, h, path, ink, paper):
             best, rows = size, lines
     size = max(2, int(best * item.get("size", 1)))
     f = font(path, size)
-    bold = round(size * item.get("bold", 0.008 if style == "shout" else 0.005))
-    halo = round(size * float(item.get("halo", 0.075))) if style == "aside" else 0
+    bold = round(size * item.get("bold", 0.008 if style in ("shout", "burst") else 0.005))
+
+    # Support text halo on ANY style (aside defaults to 0.075; others via `halo` / `text_halo`)
+    raw_halo = item.get("text_halo", item.get("halo"))
+    if raw_halo is None:
+        halo_ratio = 0.075 if style == "aside" else 0.0
+    else:
+        halo_ratio = float(raw_halo)
+    halo = max(0, round(size * halo_ratio))
+    halo_color = item.get("halo_color", item.get("text_halo_color", paper))
+
     slots = []
     for j, row in enumerate(rows):
         offset = (j - (len(rows) - 1) * 0.5) * size * 1.18
@@ -408,22 +240,40 @@ def typeset(item, style, w, h, path, ink, paper):
                     slots.append((-offset, y, c, c in "…—～（）《》「」『』"))
         else:
             slots.append((0, offset, row, False))
-    canvas = Image.new("RGBA", (int(2 * w + size), int(2 * h + size)))
+    canvas = Image.new("RGBA", (int(2 * w + size * 2), int(2 * h + size * 2)))
     for x, y, s, rotate in slots:
         if not s.strip():
             continue
-        pad = bold + halo + 4
-        l, t, r, b = f.getbbox(s)
-        glyph = Image.new("RGBA", (r - l + 2 * pad, b - t + 2 * pad))
-        draw = ImageDraw.Draw(glyph)
-        if halo:
-            draw.text((pad - l, pad - t), s, font=f, fill=paper, stroke_fill=paper, stroke_width=halo + bold)
-        draw.text((pad - l, pad - t), s, font=f, fill=ink, stroke_width=bold)
+        if len(s) == 1 and s in INLINE_HEARTS:
+            glyph = _render_inline_heart(s, size, ink, halo_color, halo, bold)
+        else:
+            glyph = _render_text_run(s, f, size, ink, halo_color, halo, bold)
         if rotate:
             glyph = glyph.transpose(Image.Transpose.ROTATE_270)
         canvas.alpha_composite(glyph, (round(canvas.width / 2 + x - glyph.width / 2),
                                        round(canvas.height / 2 + y - glyph.height / 2)))
-    canvas = canvas.crop(canvas.getbbox())
+    bbox = canvas.getbbox()
+    if not bbox:
+        return Image.new("RGBA", (4, 4), (0, 0, 0, 0))
+    canvas = canvas.crop(bbox)
+
+    # Optional soft outer drop-glow around text (Fig 3: white-stroked floating text with dark misty glow!)
+    text_glow = float(item.get("text_glow", 0.0) or 0.0)
+    if text_glow > 0:
+        g_rad = max(2.0, size * text_glow)
+        g_pad = int(g_rad * 3.0) + 4
+        g_col = item.get("text_glow_color", "#141418")
+        g_alpha = float(item.get("text_glow_alpha", 0.72))
+        padded = Image.new("RGBA", (canvas.width + g_pad * 2, canvas.height + g_pad * 2), (0, 0, 0, 0))
+        padded.alpha_composite(canvas, (g_pad, g_pad))
+        a_ch = padded.getchannel("A")
+        # Dilate slightly before blur so the dark aura wraps cleanly outside the white halo
+        g_mask = a_ch.filter(ImageFilter.GaussianBlur(radius=g_rad)).point(lambda v: min(255, round(v * g_alpha * 1.45)))
+        glow_layer = Image.new("RGBA", padded.size, (*ImageColor.getrgb(g_col), 0))
+        glow_layer.putalpha(g_mask)
+        glow_layer.alpha_composite(padded)
+        canvas = glow_layer.crop(glow_layer.getbbox())
+
     canvas.thumbnail((int(availw), int(availh)), RESAMPLE)
     return canvas
 
@@ -501,9 +351,6 @@ def center_on(layer, stamp, x, y, angle=0):
 
 def decorate(layer, style, w, h, ink, paper, rng, item=None):
     """Pure vector parametric manga symbols (delegates to scripts/symbols.py)."""
-    script_dir = str(Path(__file__).resolve().parent)
-    if script_dir not in sys.path:
-        sys.path.insert(0, script_dir)
     import symbols as symbols_mod
     symbols_mod.draw_symbol(layer, style, w, h, ink, paper, rng, item)
 
@@ -517,53 +364,89 @@ def _render_join_group(members, plan, base, W, H, ss):
         style = mit.get("style", "speech")
         if style not in JOINABLE_STYLES:
             raise ValueError(f"join 暂不支持 {style}")
-        _validate_text(mit)
+        has_text = _validate_text(mit, allow_empty=True)
         mx, my, mw, mh = _parse_box(mi, mit, W, H, ss)
         mtip = _parse_tail(style, mit, W, H, ss)
         ink = mit.get("ink", plan.get("ink", INK))
         paper = mit.get("paper", plan.get("paper", PAPER))
-        alpha = _paper_alpha(style, mit)
+        cfg = balloons_mod.resolve_balloon_cfg(style, mit)
+        alpha = float(cfg.get("paper_alpha", 1.0))
         line = _default_line(style, mit, mw, mh)
         mrng = random.Random(mit.get("seed", plan.get("seed", 37) + mi))
-        pts = _balloon_pts(style, mw, mh, (mx, my), mtip, mrng)
-        path = face(mit, base, "impact" if style == "shout" else "marker")
-        geoms.append((mit, style, mw, mh, mx, my, mtip, ink, paper, alpha, line, pts, path))
+        pts = balloons_mod.balloon_pts(style, mw, mh, (mx, my), mtip, mrng, mit)
+        path = face(mit, base, "impact" if style in ("shout", "burst") else "marker") if has_text else None
+        geoms.append((mit, style, cfg, mw, mh, mx, my, mtip, ink, paper, alpha, line, pts, path))
 
     mask = Image.new("L", size_ss, 0)
     md = ImageDraw.Draw(mask)
     for g in geoms:
-        md.polygon(g[11], fill=255)
+        md.polygon(g[12], fill=255)
     inv_mask = ImageOps.invert(mask)
 
-    if all(g[1] in ("caption", "tag") for g in geoms):
-        bw_px = max(1, geoms[0][10])
+    lead_cfg = geoms[0][2]
+    lead_ink = geoms[0][8]
+    lead_paper = geoms[0][9]
+    lead_alpha = geoms[0][10]
+    lead_min = min(geoms[0][3], geoms[0][4])
+    invert_fill = bool(lead_cfg.get("invert_fill", False))
+    fill_color = lead_ink if invert_fill else lead_paper
+    stroke_color = lead_paper if invert_fill else lead_ink
+
+    # Optional unified outer halo + outer thin ink ring (e.g. Fig 2 joined dark bubbles!)
+    outer_halo = float(lead_cfg.get("outer_halo", 0.0) or 0.0)
+    outer_ink = lead_cfg.get("outer_ink")
+    if outer_halo > 0 or outer_ink:
+        halo_px = max(2.0, lead_min * (outer_halo if outer_halo > 0 else 0.032))
+        halo_mask = balloons_mod._sdf_dilate_mask(mask, halo_px)
+        if outer_ink:
+            oi_w = max(1.5, lead_min * float(lead_cfg.get("outer_ink_width", 0.012)))
+            oi_mask = balloons_mod._sdf_dilate_mask(halo_mask, oi_w)
+            oi_img = Image.new("RGBA", size_ss, (*ImageColor.getrgb(outer_ink), 0))
+            oi_img.putalpha(oi_mask)
+            tile.alpha_composite(oi_img)
+        h_col = lead_cfg.get("outer_halo_color", "#ffffff")
+        h_img = Image.new("RGBA", size_ss, (*ImageColor.getrgb(h_col), 0))
+        h_img.putalpha(halo_mask)
+        tile.alpha_composite(h_img)
+
+    line_style = lead_cfg.get("line_style", "solid")
+    if line_style == "none":
+        stroke_layer = None
+    elif all(g[1] in ("caption", "tag") for g in geoms):
+        bw_px = max(1, geoms[0][11])
         dilated = mask.filter(ImageFilter.MaxFilter(size=bw_px * 2 + 1))
         border_alpha = Image.composite(dilated, Image.new("L", size_ss, 0), inv_mask)
-        stroke_layer = Image.new("RGBA", size_ss, (*ImageColor.getrgb(geoms[0][7]), 0))
+        stroke_layer = Image.new("RGBA", size_ss, (*ImageColor.getrgb(stroke_color), 0))
         stroke_layer.putalpha(border_alpha)
     else:
         stroke_layer = Image.new("RGBA", size_ss, (0, 0, 0, 0))
         sd = ImageDraw.Draw(stroke_layer)
-        for mit, style, mw, mh, mx, my, mtip, ink, paper, alpha, line, pts, path in geoms:
-            sw = max(4, line * 2 + 1)
-            if style in ("shout", "caption", "tag", "radio"):
-                sd.line(pts, ink, sw, joint="curve")
+        for mit, style, cfg, mw, mh, mx, my, mtip, ink, paper, alpha, line, pts, path in geoms:
+            if line <= 0:
+                continue
+            sw = max(3, line * 2 + 1)
+            ls = cfg.get("line_style", "solid")
+            sc = paper if cfg.get("invert_fill") else ink
+            if ls in ("solid", "double"):
+                sd.line(pts, sc, sw, joint="curve")
             else:
-                stroke(sd, pts, ink, sw, style == "whisper")
+                balloons_mod._ink_stroke(sd, pts, sc, sw, dotted=(ls == "dashed"))
         s_alpha = stroke_layer.getchannel("A")
         stroke_layer.putalpha(Image.composite(s_alpha, Image.new("L", size_ss, 0), inv_mask))
 
-    base_paper, base_alpha = geoms[0][8], geoms[0][9]
-    fill_layer = Image.new("RGBA", size_ss, (*ImageColor.getrgb(base_paper), 0))
-    fill_layer.putalpha(mask.point(lambda v: round(v * base_alpha)))
+    fill_layer = Image.new("RGBA", size_ss, (*ImageColor.getrgb(fill_color), 0))
+    fill_layer.putalpha(mask.point(lambda v: round(v * lead_alpha)))
     tile.alpha_composite(fill_layer)
-    tile.alpha_composite(stroke_layer)
+    if stroke_layer is not None:
+        tile.alpha_composite(stroke_layer)
 
-    for mit, style, mw, mh, mx, my, mtip, ink, paper, alpha, line, pts, path in geoms:
-        if mtip and style == "thought":
-            _thought_dots(d, mw, mh, (mx, my), mtip, _rgba(paper, alpha), ink, line)
-        stamp = typeset(mit, style, mw, mh, path, mit.get("color", ink), paper)
-        center_on(tile, stamp, mx, my, mit.get("text_angle", 0))
+    for mit, style, cfg, mw, mh, mx, my, mtip, ink, paper, alpha, line, pts, path in geoms:
+        if mtip and cfg.get("tail_style") == "thought":
+            balloons_mod._thought_dots(d, mw, mh, (mx, my), mtip, _rgba(paper, alpha), ink, line)
+        if path is not None:
+            default_tc = paper if cfg.get("invert_fill") else ink
+            stamp = typeset(mit, style, mw, mh, path, mit.get("color", default_tc), paper)
+            center_on(tile, stamp, mx, my, mit.get("text_angle", 0))
 
     if ss > 1:
         tile = tile.resize((W, H), RESAMPLE)
@@ -578,29 +461,41 @@ def _render_single(index, item, plan, base, W, H, ss):
     angle = item.get("angle", 0)
     if angle and tip:
         raise ValueError("带尾巴的气泡请使用 text_angle")
-    pad_k = 1.15 if item.get("edge") else (0.98 if style in ("flash", "mist", "dark") else (0.72 if style == "double" else 0.62))
+    has_outer = bool(item.get("outer_halo") or item.get("outer_ink") or item.get("glow") or item.get("text_glow") or item.get("pull"))
+    pad_k = 1.25 if (item.get("edge") or style == "burst" or has_outer) else (
+        0.98 if style in ("flash", "mist", "dark", "shout") else (0.76 if style == "double" else 0.66)
+    )
     px, py = int(pad_k * w), int(pad_k * h)
     if angle:
-        px = py = int((0.98 if style in ("flash", "mist", "dark") else 0.62) * hypot(w, h))
+        px = py = int(max(0.68, pad_k) * hypot(w, h))
     if tip:
-        px = max(px, abs(tip[0])) + int(0.1 * abs(tip[1])) + 4
-        py = max(py, abs(tip[1])) + int(0.1 * abs(tip[0])) + 4
+        px = max(px, abs(tip[0])) + int(0.14 * abs(tip[1])) + round(0.15 * min(w, h)) + 8
+        py = max(py, abs(tip[1])) + int(0.14 * abs(tip[0])) + round(0.15 * min(w, h)) + 8
         tip = (px + tip[0], py + tip[1])
     tile = Image.new("RGBA", (2 * px, 2 * py))
     ink = item.get("ink", plan.get("ink", INK))
     paper = item.get("paper", plan.get("paper", PAPER))
-    if style in STYLES or style == "sfx":
-        _validate_text(item)
-        path = face(item, base, "impact" if style in ("shout", "sfx") else "marker")
+    path = None
     if style in STYLES:
+        has_text = _validate_text(item, allow_empty=(style != "aside"))
+        if has_text:
+            path = face(item, base, "impact" if style in ("shout", "burst") else "marker")
+    elif style == "sfx":
+        _validate_text(item)
+        path = face(item, base, "impact")
+
+    if style in STYLES:
+        cfg = balloons_mod.resolve_balloon_cfg(style, item)
         line = _default_line(style, item, w, h)
-        balloon(tile, style, w, h, (px, py), tip, ink, paper, line, rng, _paper_alpha(style, item), item)
-        text_color = item.get("color", paper if style == "dark" else ink)
-        stamp = typeset(item, style, w, h, path, text_color, paper)
-        edge = item.get("edge")
-        tx_off = {"left": -w * 0.08, "right": w * 0.08}.get(edge, 0)
-        ty_off = {"top": -h * 0.08, "bottom": h * 0.08}.get(edge, 0)
-        center_on(tile, stamp, px + tx_off, py + ty_off, item.get("text_angle", 0))
+        balloons_mod.draw_balloon(tile, style, w, h, (px, py), tip, ink, paper, line, rng, _paper_alpha(style, item), item)
+        if path is not None:
+            default_tc = paper if cfg.get("invert_fill") else ink
+            text_color = item.get("color", default_tc)
+            stamp = typeset(item, style, w, h, path, text_color, paper)
+            edge = item.get("edge")
+            tx_off = {"left": -w * 0.08, "right": w * 0.08}.get(edge, 0)
+            ty_off = {"top": -h * 0.08, "bottom": h * 0.08}.get(edge, 0)
+            center_on(tile, stamp, px + tx_off, py + ty_off, item.get("text_angle", 0))
     elif style in ("sfx", "asset"):
         if style == "asset":
             with Image.open(_resolve_asset(item, base)) as img:
@@ -654,12 +549,10 @@ def _render_decal_text(item, path, ink, stroke_color):
     for x, y, s, rotate in slots:
         if not s.strip():
             continue
-        l, t, r, b = f.getbbox(s)
-        glyph = Image.new("RGBA", (r - l + 2 * pad, b - t + 2 * pad), (0, 0, 0, 0))
-        d = ImageDraw.Draw(glyph)
-        if halo > 0:
-            d.text((pad - l, pad - t), s, font=f, fill=stroke_color, stroke_fill=stroke_color, stroke_width=halo + bold)
-        d.text((pad - l, pad - t), s, font=f, fill=ink, stroke_width=bold)
+        if len(s) == 1 and s in INLINE_HEARTS:
+            glyph = _render_inline_heart(s, size, ink, stroke_color, halo, bold)
+        else:
+            glyph = _render_text_run(s, f, size, ink, stroke_color, halo, bold)
         if rotate:
             glyph = glyph.transpose(Image.Transpose.ROTATE_270)
         canvas.alpha_composite(
@@ -687,7 +580,6 @@ def _make_decal_stamp(item, plan, base, rng):
         sym = item["symbol"]
         tile = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
         sym_item = dict(item)
-        # Tattoos/prints normally have no white sticker outline unless explicitly requested
         sym_item.setdefault("outline", None)
         decorate(tile, sym, 360, 360, ink, paper, rng, sym_item)
         bbox = tile.getbbox()
@@ -708,9 +600,6 @@ def _make_decal_stamp(item, plan, base, rng):
 
 def _render_decal(index, item, plan, base, source_rgb_u8, W, H, decal_mode_override=None):
     """Project a decal (text / vector symbol / PNG) onto source surface via scripts/decal.py."""
-    script_dir = str(Path(__file__).resolve().parent)
-    if script_dir not in sys.path:
-        sys.path.insert(0, script_dir)
     try:
         import numpy as np
         import decal as decal_mod

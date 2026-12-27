@@ -9,8 +9,10 @@ Design principles:
       Per-symbol: `roundness`, `cleft`, `point`, `belly`, `gap`, `curve`, `count`, `spread`,
                   `curl`, `waves`, `amp`, `sharp`, `jag`, `highlight`, etc.
 """
-from math import atan2, cos, hypot, pi, sin, tanh
+from math import atan2, cos, hypot, pi, sin
 from PIL import Image, ImageColor, ImageDraw, ImageFilter
+
+import warp as warp_mod
 
 
 def _rgba(color, alpha=1.0):
@@ -38,38 +40,12 @@ def _cubic_bezier(p0, p1, p2, p3, steps=28):
     return pts
 
 
-def _deform_pts(pts, cx, cy, w, h, aspect=1.0, lean=0.0, bend=0.0, asym=0.0):
-    """Apply smooth C-infinity low-frequency geometric shape controls (no high-freq wobble)."""
-    hw = max(1.0, w * 0.5)
-    hh = max(1.0, h * 0.5)
-    # Keep overall footprint roughly bounded when aspect != 1
-    sx = max(0.45, min(2.0, float(aspect)))
-    sy = 1.0 / (sx ** 0.35) if sx > 1.0 else 1.0
-    out = []
-    for px, py in pts:
-        dx = (px - cx) * sx
-        dy = (py - cy) * sy
-        if asym:
-            # Smooth left-right fullness asymmetry (natural hand-drawn looseness without jitter)
-            nx = dx / hw
-            dx = dx * (1.0 + asym * 0.22 * tanh(nx * 1.4))
-            dy = dy * (1.0 + asym * 0.08 * tanh(nx * 1.2))
-        if bend:
-            ny = dy / hh
-            dx = dx + bend * 0.28 * hw * (ny * ny - 0.33)
-        if lean:
-            dx = dx - dy * lean * 0.55
-        out.append((cx + dx, cy + dy))
-    return out
-
-
 def _ribbon_polygon(pts, half_widths, cap_start=True, cap_end=True):
     """Build a single smooth variable-width stroke polygon along `pts` with optional round caps."""
     n = len(pts)
     if n < 2:
         return []
-    left, right = [], []
-    tangents = []
+    left, right, tangents = [], [], []
     for i in range(n):
         p_prev = pts[max(0, i - 1)]
         p_next = pts[min(n - 1, i + 1)]
@@ -81,23 +57,19 @@ def _ribbon_polygon(pts, half_widths, cap_start=True, cap_end=True):
         r = max(0.0, half_widths[i])
         left.append((pts[i][0] + nx * r, pts[i][1] + ny * r))
         right.append((pts[i][0] - nx * r, pts[i][1] - ny * r))
-
     poly = list(left)
-    # Round end cap when end radius is non-trivial
     r_end = half_widths[-1]
     if cap_end and r_end >= 1.2:
         tx, ty = tangents[-1]
-        a0 = atan2(tx, -ty)  # normal (+n) angle
+        a0 = atan2(tx, -ty)
         for k in range(1, 8):
             a = a0 - pi * k / 8
             poly.append((pts[-1][0] + cos(a) * r_end, pts[-1][1] + sin(a) * r_end))
-
     poly.extend(reversed(right))
-
     r_start = half_widths[0]
     if cap_start and r_start >= 1.2:
         tx, ty = tangents[0]
-        a0 = atan2(-tx, ty)  # normal (-n) angle
+        a0 = atan2(-tx, ty)
         for k in range(1, 8):
             a = a0 - pi * k / 8
             poly.append((pts[0][0] + cos(a) * r_start, pts[0][1] + sin(a) * r_start))
@@ -105,7 +77,6 @@ def _ribbon_polygon(pts, half_widths, cap_start=True, cap_end=True):
 
 
 def _taper_profile(n, base_hw, taper_start=0.75, taper_end=0.75, power=0.65, peak_pos=0.5):
-    """Smooth G-pen pressure curve: full at `peak_pos`, smoothly tapering toward start/end."""
     ws = []
     for i in range(n):
         t = i / max(1, n - 1)
@@ -120,7 +91,6 @@ def _taper_profile(n, base_hw, taper_start=0.75, taper_end=0.75, power=0.65, pea
 
 
 def _draw_ribbon(draw, pts, half_widths, fill, outline, ow, cap_start=True, cap_end=True):
-    """Draw a smooth variable-width stroke with clean uniform outline."""
     if len(pts) < 2:
         return
     if outline and ow > 0:
@@ -134,53 +104,66 @@ def _draw_ribbon(draw, pts, half_widths, fill, outline, ow, cap_start=True, cap_
 
 
 def _draw_closed_shape(draw, pts, fill, outline, ow):
-    """Draw a clean closed vector polygon with smooth uniform rounded outline (zero jitter)."""
     if len(pts) < 3:
         return
     if outline and ow > 0:
-        # Smooth constant-width stroke + round vertex joints cleanly wraps sharp & smooth corners alike
         closed = list(pts) + [pts[0]] if pts[0] != pts[-1] else list(pts)
         w2 = max(2, round(ow * 2))
         r = ow
         draw.line(closed, fill=outline, width=w2, joint="curve")
         for px, py in closed:
             draw.ellipse([px - r, py - r, px + r, py + r], fill=outline)
-    draw.polygon(pts, fill=fill)
+    if fill is not None:
+        draw.polygon(pts, fill=fill)
 
 
-def _resolve_organic(item, rng):
-    """Convert `sketch` (0..1) into gentle, purely low-frequency organic shape offsets unless explicitly set."""
-    sk = max(0.0, min(1.0, float(item.get("sketch", 0.35))))
-    aspect = float(item.get("aspect", 1.0))
-    lean = float(item["lean"]) if "lean" in item else rng.uniform(-0.22, 0.22) * sk
-    bend = float(item["bend"]) if "bend" in item else rng.uniform(-0.22, 0.22) * sk
-    asym = float(item["asym"]) if "asym" in item else rng.uniform(-0.26, 0.26) * sk
-    return sk, aspect, lean, bend, asym
+def _resolve_warp_cfg(item, rng):
+    """Extract unified high-impact warp/pull parameters (drops weak jittery defaults)."""
+    sk = max(0.0, min(1.0, float(item.get("sketch", 0.0))))
+    w_cfg = warp_mod._extract_warp(item, rng=rng, default_sketch=sk)
+    return sk, w_cfg
 
 
 def draw_symbol(layer, style, w, h, ink, paper, rng, item=None):
-    """Render one of the 15 parametric pure-vector manga symbols onto `layer`."""
+    """Render one of the 16 parametric pure-vector manga symbols onto `layer`."""
     item = item or {}
     d = ImageDraw.Draw(layer)
     cx, cy = layer.width / 2.0, layer.height / 2.0
     s = min(w, h)
     outline = item.get("outline", paper)
     ow = max(1, round(s * float(item.get("line", 0.052))))
-    sk, aspect, lean, bend, asym = _resolve_organic(item, rng)
+    sk, w_cfg = _resolve_warp_cfg(item, rng)
 
-    def xform(pts, extra_bend=0.0):
-        return _deform_pts(pts, cx, cy, w, h, aspect=aspect, lean=lean, bend=bend + extra_bend, asym=asym)
+    def xform(pts):
+        if not w_cfg:
+            return pts
+        return warp_mod.deform_pts(pts, cx, cy, w, h, **w_cfg)
 
     if style == "heart":
-        # Parametric Bezier heart:
-        #   roundness (0..1): lobe fullness & width
-        #   cleft     (0..1): top center dip depth
-        #   point     (0..1): bottom tip length & sharpness
-        #   highlight (0..1): specular highlight size (0 disables)
+        # Parametric Bezier heart + optional `v_style` (manga thick V-heart) or `hollow` (open-center ♡)
+        if item.get("v_style"):
+            # Classic manga hand-drawn thick V-heart (Fig 1 / Fig 5 / Fig 6): two plump rounded strokes joined cleanly at base
+            base_hw = max(2.2, s * float(item.get("stroke", 0.115)))
+            spread = max(0.35, min(1.4, float(item.get("spread", 1.0))))
+            p_l = (cx - s * 0.28 * spread, cy - s * 0.24)
+            p_b = (cx, cy + s * 0.24)
+            p_r = (cx + s * 0.28 * spread, cy - s * 0.24)
+            arm_l = xform(_cubic_bezier(p_l, (cx - s * 0.20 * spread, cy + s * 0.01), (cx - s * 0.08, cy + s * 0.16), p_b, 18))
+            arm_r = xform(_cubic_bezier(p_r, (cx + s * 0.20 * spread, cy + s * 0.01), (cx + s * 0.08, cy + s * 0.16), p_b, 18))
+            hw_l = _taper_profile(len(arm_l), base_hw, taper_start=0.12, taper_end=0.22, peak_pos=0.4)
+            hw_r = _taper_profile(len(arm_r), base_hw, taper_start=0.12, taper_end=0.22, peak_pos=0.4)
+            if outline and ow > 0:
+                _draw_ribbon(d, arm_l, [r + ow for r in hw_l], outline, None, 0, cap_start=True, cap_end=True)
+                _draw_ribbon(d, arm_r, [r + ow for r in hw_r], outline, None, 0, cap_start=True, cap_end=True)
+            _draw_ribbon(d, arm_l, hw_l, ink, None, 0, cap_start=True, cap_end=True)
+            _draw_ribbon(d, arm_r, hw_r, ink, None, 0, cap_start=True, cap_end=True)
+            return
+
         roundness = max(0.0, min(1.0, float(item.get("roundness", 0.52))))
         cleft = max(0.0, min(1.0, float(item.get("cleft", 0.48))))
         point = max(0.0, min(1.0, float(item.get("point", 0.50))))
         hl_scale = max(0.0, min(1.5, float(item.get("highlight", 1.0))))
+        hollow = bool(item.get("hollow", False))
 
         rx = s * (0.36 + 0.14 * roundness)
         top_dip_y = cy - s * (0.28 - 0.20 * cleft)
@@ -202,6 +185,17 @@ def draw_symbol(layer, style, w, h, ink, paper, rng, item=None):
         seg3 = _cubic_bezier(bot, (cx - tip_ctrl_x, tip_ctrl_y), (cx - rx, side_y_lo + s * 0.09), left_mid, 28)
         seg4 = _cubic_bezier(left_mid, (cx - rx, top_peak_y), (cx - lobe_ctrl_x * 0.55, top_peak_y), top, 28)
         pts = xform(seg1[:-1] + seg2[:-1] + seg3[:-1] + seg4)
+
+        if hollow:
+            sw = max(2, round(s * float(item.get("stroke", 0.09))))
+            if outline and ow > 0:
+                _draw_closed_shape(d, pts, None, outline, sw * 0.5 + ow)
+            _draw_closed_shape(d, pts, None, ink, sw * 0.5)
+            # Fill interior with paper if requested, else transparent hollow
+            if item.get("fill"):
+                d.polygon(pts, fill=item["fill"])
+            return
+
         _draw_closed_shape(d, pts, ink, outline, ow)
 
         if hl_scale > 0.05:
@@ -278,11 +272,24 @@ def draw_symbol(layer, style, w, h, ink, paper, rng, item=None):
             _draw_ribbon(d, arc, hw, ink, outline, ow, cap_start=taper < 0.7, cap_end=taper < 0.7)
 
     elif style == "breath":
-        # Soft directional exhale cloud puff (tapered near mouth, softly diffusing outward)
+        # Soft directional exhale cloud puff, OR manga fine-inked soft cloud puff when `inked: true` (Fig 2)
         spread = max(0.3, min(1.6, float(item.get("spread", 1.0))))
-        alpha = float(item.get("paper_alpha", 0.74))
+        alpha = float(item.get("paper_alpha", 0.78))
         col = item.get("color", paper)
-        # 5 overlapping soft lobes forming a classic angled anime breath puff
+        if item.get("inked"):
+            # Manga thin-inked multi-lobe soft puff (Fig 2 bottom puffs)
+            lobes = max(2, min(5, int(item.get("lobes", 3))))
+            amp = float(item.get("amp", 0.18))
+            pts = []
+            for k in range(181):
+                a = 2 * pi * k / 180
+                r = 0.88 - amp * (abs(sin(0.5 * lobes * a + 0.4)) ** 2.2)
+                pts.append((cx + w * 0.45 * spread * r * cos(a), cy + h * 0.42 * spread * r * sin(a)))
+            pts = xform(pts)
+            line_w = max(1, round(s * float(item.get("line", 0.022))))
+            d.polygon(pts, fill=_rgba(col, alpha))
+            d.line(pts, fill=ink, width=line_w, joint="curve")
+            return
         puffs = [
             (-0.30, 0.12, 0.13, 0.11, 0.72),
             (-0.14, 0.04, 0.21, 0.18, 0.90),
@@ -572,6 +579,25 @@ def draw_symbol(layer, style, w, h, ink, paper, rng, item=None):
         ImageDraw.Draw(clip).rectangle([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], fill=255)
         a_ch = layer.getchannel("A")
         layer.putalpha(Image.composite(a_ch, Image.new("L", layer.size, 0), clip))
+
+    elif style == "pulse":
+        # Manga heartbeat / quivering spike waveform (Fig 1 bottom-right)
+        base_hw = max(1.4, s * float(item.get("stroke", 0.032)))
+        pts_raw = [
+            (-0.44, 0.22), (-0.34, 0.10), (-0.26, 0.26), (-0.16, 0.08),
+            (-0.08, 0.24), (0.04, -0.44), (0.14, 0.28), (0.24, -0.08),
+            (0.32, 0.24), (0.42, 0.16),
+        ]
+        # Subdivide slightly for clean warp
+        pts = []
+        for (x0, y0), (x1, y1) in zip(pts_raw, pts_raw[1:]):
+            for k in range(5):
+                t = k / 5
+                pts.append((cx + w * (x0 + (x1 - x0) * t), cy + h * (y0 + (y1 - y0) * t)))
+        pts.append((cx + w * pts_raw[-1][0], cy + h * pts_raw[-1][1]))
+        pts = xform(pts)
+        hw = _taper_profile(len(pts), base_hw, taper_start=0.55, taper_end=0.70, peak_pos=0.52)
+        _draw_ribbon(d, pts, hw, ink, outline, ow, cap_start=True, cap_end=True)
 
     else:
         raise ValueError("未知装饰 " + style)
