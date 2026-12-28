@@ -4,13 +4,20 @@
 
 ## 效果演示
 
-### 1. 统一数学参数化对话框图鉴（21 种内置配方 + 跨层自由组合）
+以下样张采用标准 B5 日漫空白分格页直接渲染，无任何角色底图：
+
+| 日常 / 恋爱节奏（纯白空白分格页） | 高能爆发 / 情绪反差（黑白极简空白分格页） |
+| :---: | :---: |
+| ![日常空白分格演示](docs/demos/demo_manga_daily.jpg) | ![高能空白分格演示](docs/demos/demo_manga_drama.jpg) |
+
+<details>
+<summary>展开查看全组件参数速查图鉴（21 种统一气泡配方 · 22 种矢量漫符 · 2D 拉扯 · 拟声词）</summary>
 
 ![统一数学参数化气泡图鉴](docs/demos/showcase_balloons.jpg)
 
-### 2. 参数化光滑矢量漫符 · 2D 拉扯变形 · 动态拟声词
-
 ![参数化矢量漫符与拉扯拟声词图鉴](docs/demos/showcase_symbols_warp.jpg)
+
+</details>
 
 ## 目录结构
 
@@ -18,7 +25,7 @@
 4A-Manga-Lettering/
 ├── SKILL.md                 # Agent 执行手册与排版审美规范
 ├── README.md                # 本文件：效果演示、功能概览、参考项目与许可说明
-├── docs/demos/              # README 无底图能力图鉴（showcase_balloons.jpg / showcase_symbols_warp.jpg）
+├── docs/demos/              # README 无底图空白分格演示页与全组件速查图鉴
 ├── references/
 │   └── layout.md            # layout.json 完整参数手册与配方示例
 ├── scripts/
