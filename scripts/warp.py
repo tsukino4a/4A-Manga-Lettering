@@ -14,9 +14,16 @@ All transforms are C-infinity smooth (zero high-frequency jitter or self-interse
               nearby vector curves like clay / Photoshop Puppet Warp.
 """
 from math import exp, hypot, tanh
+from PIL import ImageColor
 
 
-def _extract_warp(item, rng=None, default_sketch=0.0):
+def rgba(color, alpha=1.0):
+    """Convert color string + float alpha [0..1] into an (R, G, B, A) tuple."""
+    rgb = ImageColor.getrgb(color)
+    return (*rgb, max(0, min(255, round(255 * float(alpha)))))
+
+
+def extract_warp(item, rng=None, default_sketch=0.0):
     """Extract warp parameters from a layout item dict."""
     if not item:
         return {}

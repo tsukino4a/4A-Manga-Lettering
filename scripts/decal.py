@@ -58,6 +58,7 @@ SURFACE_PRESETS = {
 }
 
 _DEPTH_CACHE = {}
+_LAB_CACHE = {}
 _LINEART_CACHE = {}
 _SESSION = None
 
@@ -113,6 +114,16 @@ def _get_depth_session(model_path=DEFAULT_MODEL, auto_download=True):
 
 def _img_key(rgb_u8):
     return (rgb_u8.shape, int(rgb_u8[::32, ::32].sum()), int(rgb_u8[1::47, 1::47].sum()))
+
+
+def _get_lab(rgb_u8):
+    """Cached float32 CIE Lab conversion shared across lineart, material guard, warp & relighting."""
+    key = _img_key(rgb_u8)
+    lab = _LAB_CACHE.get(key)
+    if lab is None:
+        lab = cv2.cvtColor(rgb_u8, cv2.COLOR_RGB2LAB).astype(np.float32)
+        _LAB_CACHE[key] = lab
+    return lab
 
 
 def estimate_depth(rgb_u8, model_path=DEFAULT_MODEL, auto_download=True):
@@ -207,8 +218,7 @@ def _extract_lineart_base(base_rgb_u8):
     if key in _LINEART_CACHE:
         return _LINEART_CACHE[key]
     H, W = base_rgb_u8.shape[:2]
-    lab = cv2.cvtColor(base_rgb_u8, cv2.COLOR_RGB2LAB).astype(np.float32)
-    L = lab[:, :, 0] / 255.0
+    L = _get_lab(base_rgb_u8)[:, :, 0] / 255.0
     rad = max(2, min(5, round(min(W, H) * 0.0038)))
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (rad * 2 + 1, rad * 2 + 1))
     L_close = cv2.morphologyEx(L, cv2.MORPH_CLOSE, k)
@@ -227,7 +237,7 @@ def _extract_foreign_fg_mask(base_rgb_u8, surface_seed_mask, ink_mode="ink", str
     if strength <= 0 or not surface_seed_mask.any():
         return np.ones((H, W), dtype=np.float32)
 
-    lab = cv2.cvtColor(base_rgb_u8, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab = _get_lab(base_rgb_u8)
     L = lab[:, :, 0] / 255.0
     a = lab[:, :, 1]
     b = lab[:, :, 2]
@@ -271,8 +281,7 @@ def _shade_decal_layer(base_rgb_f, base_rgb_u8, decal_rgb_f, decal_a, ink_mode="
     making decals 100% compatible with --overlay and --split transparent layer exports!
     """
     H, W = base_rgb_f.shape[:2]
-    lab = cv2.cvtColor(base_rgb_u8, cv2.COLOR_RGB2LAB).astype(np.float32)
-    L = lab[:, :, 0] / 255.0
+    L = _get_lab(base_rgb_u8)[:, :, 0] / 255.0
 
     mask_bool = decal_a > 0.15
     if mask_bool.any():
@@ -403,8 +412,7 @@ def render_decal_layer(base_rgb_u8, decal_rgba_u8, box, mode="depth", angle=0.0,
     debug_map = None
 
     if mode == "algo":
-        lab = cv2.cvtColor(base_rgb_u8, cv2.COLOR_RGB2LAB).astype(np.float32)
-        L = lab[:, :, 0] / 255.0
+        L = _get_lab(base_rgb_u8)[:, :, 0] / 255.0
         smooth = cv2.bilateralFilter(L, 9, 0.12, 14)
         smooth = cv2.GaussianBlur(smooth, (0, 0), max(2.5, min(rw, rh) * 0.08))
         gx = cv2.Sobel(smooth, cv2.CV_32F, 1, 0, ksize=3, scale=1.0 / 8.0)
@@ -467,8 +475,7 @@ def render_decal_layer(base_rgb_u8, decal_rgba_u8, box, mode="depth", angle=0.0,
         patch_src_u = S_u * (1.0 + persp * 0.35) + z_surf * arch_amp * tilt_u_norm
         patch_src_v = S_v * (1.0 + persp * 0.35) + z_surf * arch_amp * tilt_v_norm
 
-        lab_u8 = cv2.cvtColor(base_rgb_u8, cv2.COLOR_RGB2LAB).astype(np.float32)
-        L_full = lab_u8[:, :, 0] / 255.0
+        L_full = _get_lab(base_rgb_u8)[:, :, 0] / 255.0
         L_patch = cv2.remap(L_full, px_grid, py_grid, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         L_sm = cv2.GaussianBlur(cv2.bilateralFilter(L_patch, 7, 0.10, 9), (0, 0), max(1.6, min(rw, rh) * 0.035))
         lgu = cv2.Sobel(L_sm, cv2.CV_32F, 1, 0, ksize=3, scale=1.0 / 8.0)

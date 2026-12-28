@@ -4,7 +4,7 @@ import json
 import random
 import sys
 from functools import lru_cache
-from math import cos, hypot, pi, sin
+from math import hypot, pi, sin
 from pathlib import Path
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageOps
 
@@ -13,6 +13,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import balloons as balloons_mod
+from warp import rgba
 
 ROOT = SCRIPT_DIR.parent
 ASSETS_DIR = ROOT / "assets"
@@ -34,11 +35,6 @@ STYLES = balloons_mod.STYLES
 NO_TAIL_STYLES = balloons_mod.NO_TAIL_STYLES
 JOINABLE_STYLES = balloons_mod.JOINABLE_STYLES
 RESAMPLE = Image.Resampling.LANCZOS
-
-
-def _rgba(color, alpha=1.0):
-    rgb = ImageColor.getrgb(color)
-    return (*rgb, max(0, min(255, round(255 * float(alpha)))))
 
 
 def _default_line(style, item, w, h):
@@ -198,6 +194,37 @@ def _render_text_run(s, f, size, ink, halo_color, halo, bold):
     return out
 
 
+def _render_slots_canvas(rows, size, vertical, f, ink, halo_color, halo, bold, canvas_size):
+    """Shared horizontal/vertical CJK + inline-heart slot layout renderer used by typeset & decal text."""
+    slots = []
+    for j, row in enumerate(rows):
+        offset = (j - (len(rows) - 1) * 0.5) * size * 1.18
+        if vertical:
+            for i, c in enumerate(row):
+                y = (i - (len(row) - 1) * 0.5) * size
+                if c in "，。、":
+                    slots.append((-offset + size * 0.24, y - size * 0.25, c, False))
+                else:
+                    slots.append((-offset, y, c, c in "…—～（）《》「」『』"))
+        else:
+            slots.append((0, offset, row, False))
+    canvas = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
+    for x, y, s, rotate in slots:
+        if not s.strip():
+            continue
+        if len(s) == 1 and s in INLINE_HEARTS:
+            glyph = _render_inline_heart(s, size, ink, halo_color, halo, bold)
+        else:
+            glyph = _render_text_run(s, f, size, ink, halo_color, halo, bold)
+        if rotate:
+            glyph = glyph.transpose(Image.Transpose.ROTATE_270)
+        canvas.alpha_composite(
+            glyph,
+            (round(canvas.width / 2 + x - glyph.width / 2), round(canvas.height / 2 + y - glyph.height / 2)),
+        )
+    return canvas
+
+
 def typeset(item, style, w, h, path, ink, paper):
     vertical = item.get("vertical", False)
     text = item["text"]
@@ -228,30 +255,7 @@ def typeset(item, style, w, h, path, ink, paper):
     halo = max(0, round(size * halo_ratio))
     halo_color = item.get("halo_color", item.get("text_halo_color", paper))
 
-    slots = []
-    for j, row in enumerate(rows):
-        offset = (j - (len(rows) - 1) * 0.5) * size * 1.18
-        if vertical:
-            for i, c in enumerate(row):
-                y = (i - (len(row) - 1) * 0.5) * size
-                if c in "，。、":
-                    slots.append((-offset + size * 0.24, y - size * 0.25, c, False))
-                else:
-                    slots.append((-offset, y, c, c in "…—～（）《》「」『』"))
-        else:
-            slots.append((0, offset, row, False))
-    canvas = Image.new("RGBA", (int(2 * w + size * 2), int(2 * h + size * 2)))
-    for x, y, s, rotate in slots:
-        if not s.strip():
-            continue
-        if len(s) == 1 and s in INLINE_HEARTS:
-            glyph = _render_inline_heart(s, size, ink, halo_color, halo, bold)
-        else:
-            glyph = _render_text_run(s, f, size, ink, halo_color, halo, bold)
-        if rotate:
-            glyph = glyph.transpose(Image.Transpose.ROTATE_270)
-        canvas.alpha_composite(glyph, (round(canvas.width / 2 + x - glyph.width / 2),
-                                       round(canvas.height / 2 + y - glyph.height / 2)))
+    canvas = _render_slots_canvas(rows, size, vertical, f, ink, halo_color, halo, bold, (int(2 * w + size * 2), int(2 * h + size * 2)))
     bbox = canvas.getbbox()
     if not bbox:
         return Image.new("RGBA", (4, 4), (0, 0, 0, 0))
@@ -368,7 +372,7 @@ def effect(item, path, ink, paper, rng):
     # Crisp SDF multi-layer composite: glow -> shadow -> outer_ink -> paper halo -> ink fill
     out = Image.new("RGBA", mask.size, (0, 0, 0, 0))
     halo_r = float(item.get("halo", 14.0))
-    paper_m = balloons_mod._sdf_dilate_mask(mask, halo_r) if paper and halo_r > 0 else mask
+    paper_m = balloons_mod.sdf_dilate_mask(mask, halo_r) if paper and halo_r > 0 else mask
 
     text_glow = float(item.get("text_glow", 0.0) or 0.0)
     if text_glow > 0:
@@ -381,14 +385,14 @@ def effect(item, path, ink, paper, rng):
 
     shadow_col = item.get("shadow", INK)
     if shadow_col:
-        sh_m = balloons_mod._sdf_dilate_mask(paper_m, 2.0)
+        sh_m = balloons_mod.sdf_dilate_mask(paper_m, 2.0)
         sh_img = Image.new("RGBA", mask.size, (*ImageColor.getrgb(shadow_col), 0))
         sh_img.putalpha(sh_m)
         out.alpha_composite(sh_img, (8, 12))
 
     outer_ink = item.get("outer_ink")
     if outer_ink:
-        oi_m = balloons_mod._sdf_dilate_mask(paper_m, max(3.0, float(item.get("outer_ink_width", 5.0))))
+        oi_m = balloons_mod.sdf_dilate_mask(paper_m, max(3.0, float(item.get("outer_ink_width", 5.0))))
         oi_img = Image.new("RGBA", mask.size, (*ImageColor.getrgb(outer_ink), 0))
         oi_img.putalpha(oi_m)
         out.alpha_composite(oi_img)
@@ -463,7 +467,7 @@ def _render_join_group(members, plan, base, W, H, ss):
         if mtip and cfg.get("tail_style") == "thought":
             fill_col = ink if cfg.get("invert_fill") else paper
             stroke_col = paper if cfg.get("invert_fill") else ink
-            balloons_mod._thought_dots(d, mw, mh, (mx, my), mtip, _rgba(fill_col, alpha), stroke_col, max(1, line))
+            balloons_mod.thought_dots(d, mw, mh, (mx, my), mtip, rgba(fill_col, alpha), stroke_col, max(1, line))
         if path is not None:
             default_tc = paper if cfg.get("invert_fill") else ink
             stamp = typeset(mit, style, mw, mh, path, mit.get("color", default_tc), paper)
@@ -553,37 +557,10 @@ def _render_decal_text(item, path, ink, stroke_color):
     halo = max(0, round(size * float(item.get("halo", 0.0))))
     pad = bold + halo + 8
 
-    slots = []
     max_len = max((len(ln) for ln in lines), default=1)
     est_w = round((len(lines) * 1.35 if vertical else max_len * 1.25) * size) + pad * 4 + 256
     est_h = round((max_len * 1.25 if vertical else len(lines) * 1.35) * size) + pad * 4 + 256
-    canvas = Image.new("RGBA", (max(256, est_w), max(256, est_h)), (0, 0, 0, 0))
-
-    for j, row in enumerate(lines):
-        offset = (j - (len(lines) - 1) * 0.5) * size * 1.18
-        if vertical:
-            for i, c in enumerate(row):
-                y = (i - (len(row) - 1) * 0.5) * size
-                if c in "，。、":
-                    slots.append((-offset + size * 0.24, y - size * 0.25, c, False))
-                else:
-                    slots.append((-offset, y, c, c in "…—～（）《》「」『』"))
-        else:
-            slots.append((0, offset, row, False))
-
-    for x, y, s, rotate in slots:
-        if not s.strip():
-            continue
-        if len(s) == 1 and s in INLINE_HEARTS:
-            glyph = _render_inline_heart(s, size, ink, stroke_color, halo, bold)
-        else:
-            glyph = _render_text_run(s, f, size, ink, stroke_color, halo, bold)
-        if rotate:
-            glyph = glyph.transpose(Image.Transpose.ROTATE_270)
-        canvas.alpha_composite(
-            glyph,
-            (round(canvas.width / 2 + x - glyph.width / 2), round(canvas.height / 2 + y - glyph.height / 2)),
-        )
+    canvas = _render_slots_canvas(lines, size, vertical, f, ink, stroke_color, halo, bold, (max(256, est_w), max(256, est_h)))
     bbox = canvas.getbbox()
     if not bbox:
         raise ValueError("decal 文字渲染为空")

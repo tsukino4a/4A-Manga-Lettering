@@ -13,11 +13,7 @@ from math import atan2, cos, hypot, pi, sin
 from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 import warp as warp_mod
-
-
-def _rgba(color, alpha=1.0):
-    rgb = ImageColor.getrgb(color)
-    return (*rgb, max(0, min(255, round(255 * float(alpha)))))
+from warp import extract_warp, rgba
 
 
 def _soft_ellipse(size, box, color, alpha_f, blur_r):
@@ -120,8 +116,7 @@ def _draw_closed_shape(draw, pts, fill, outline, ow):
 def _resolve_warp_cfg(item, rng):
     """Extract unified high-impact warp/pull parameters (drops weak jittery defaults)."""
     sk = max(0.0, min(1.0, float(item.get("sketch", 0.0))))
-    w_cfg = warp_mod._extract_warp(item, rng=rng, default_sketch=sk)
-    return sk, w_cfg
+    return sk, extract_warp(item, rng=rng, default_sketch=sk)
 
 
 def draw_symbol(layer, style, w, h, ink, paper, rng, item=None):
@@ -205,7 +200,7 @@ def draw_symbol(layer, style, w, h, ink, paper, rng, item=None):
             hry = s * 0.052 * hl_scale
             hl = [(hl_cx + hrx * cos(a) - hry * 0.35 * sin(a), hl_cy + hry * sin(a) + hrx * 0.25 * cos(a))
                   for a in (2 * pi * i / 28 for i in range(29))]
-            d.polygon(xform(hl), fill=_rgba("#ffffff", 0.78))
+            d.polygon(xform(hl), fill=rgba("#ffffff", 0.78))
 
     elif style == "sweat":
         # Parametric Bezier teardrop:
@@ -245,7 +240,7 @@ def draw_symbol(layer, style, w, h, ink, paper, rng, item=None):
             hrx = max_rx * 0.15 * hl_scale
             hry = bulb_ry * 0.24 * hl_scale
             hl = [(hl_cx + hrx * cos(a), hl_cy + hry * sin(a)) for a in (2 * pi * i / 28 for i in range(29))]
-            d.polygon(xform(hl), fill=_rgba("#ffffff", 0.84))
+            d.polygon(xform(hl), fill=rgba("#ffffff", 0.84))
 
     elif style == "anger":
         # Clean manga cross-vein mark: 4 crisp smooth tapered G-pen arcs curving outward
@@ -287,7 +282,7 @@ def draw_symbol(layer, style, w, h, ink, paper, rng, item=None):
                 pts.append((cx + w * 0.45 * spread * r * cos(a), cy + h * 0.42 * spread * r * sin(a)))
             pts = xform(pts)
             line_w = max(1, round(s * float(item.get("line", 0.022))))
-            d.polygon(pts, fill=_rgba(col, alpha))
+            d.polygon(pts, fill=rgba(col, alpha))
             d.line(pts, fill=ink, width=line_w, joint="curve")
             return
         puffs = [

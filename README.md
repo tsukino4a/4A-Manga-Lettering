@@ -4,17 +4,13 @@
 
 ## 效果演示
 
-| 日常双连体泡 + 贴边云朵心声 | 刷屏厚白边浮字 + 贴边爆炸泡 + 半透明旁白 |
-| :---: | :---: |
-| ![夏日溪水演示](docs/demos/demo1_summer.jpg) | ![晨光咖啡演示](docs/demos/demo2_coffee.jpg) |
+### 1. 统一数学参数化对话框图鉴（21 种内置配方 + 跨层自由组合）
 
-| 双人互动 + 柔光放射框 + 手绘漫符 | 第一人称内心吐槽（连体半透明方框 + 场景标签） |
-| :---: | :---: |
-| ![双人戳脸演示](docs/demos/demo3_duo.jpg) | ![走廊独白吐槽演示](docs/demos/demo4_monologue.jpg) |
+![统一数学参数化气泡图鉴](docs/demos/showcase_balloons.jpg)
 
-| 表面贴合印花 / 纹身 / 涂鸦 + 漫画气泡混排（`decal`） |
-| :---: |
-| ![表面贴合印花与涂鸦演示](docs/demos/demo5_decal.jpg) |
+### 2. 参数化光滑矢量漫符 · 2D 拉扯变形 · 动态拟声词
+
+![参数化矢量漫符与拉扯拟声词图鉴](docs/demos/showcase_symbols_warp.jpg)
 
 ## 目录结构
 
@@ -22,7 +18,7 @@
 4A-Manga-Lettering/
 ├── SKILL.md                 # Agent 执行手册与排版审美规范
 ├── README.md                # 本文件：效果演示、功能概览、参考项目与许可说明
-├── docs/demos/              # README 演示样张（轻量 JPG）
+├── docs/demos/              # README 无底图能力图鉴（showcase_balloons.jpg / showcase_symbols_warp.jpg）
 ├── references/
 │   └── layout.md            # layout.json 完整参数手册与配方示例
 ├── scripts/
